@@ -76,5 +76,3 @@ The repo's root contains runnable test pages that double as working examples (se
 - [test-remote-datasets.html](../test-remote-datasets.html) — remote JSON/CSV datasets, extract paths, errors, auto-refresh
 - [test-gauge-ranges.html](../test-gauge-ranges.html) — gauge ranges
 - [test-area-chart-threshold.html](../test-area-chart-threshold.html) — threshold coloring
-
-> The legacy single-file reference at [DOCUMENTATION.md](../DOCUMENTATION.md) predates this folder; where the two disagree, this folder reflects the actual source behavior.

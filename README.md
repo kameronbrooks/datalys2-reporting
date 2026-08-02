@@ -61,7 +61,7 @@ The files are then at `node_modules/datalys2-reports/dist/datalys2-reports.min.j
 
 > This package ships a self-contained UMD bundle intended for a `<script>` tag — it mounts itself into `#root` on load and reads the `report-data` script. It does not export a React component API, so there is nothing to `import`.
 
-For detailed documentation on the configuration schema and available components, see the [docs folder](./docs/README.md) (or the single-file [DOCUMENTATION.md](./DOCUMENTATION.md)).
+For detailed documentation on the configuration schema and available components, see the [docs folder](./docs/README.md).
 
 ---
 

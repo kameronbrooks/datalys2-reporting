@@ -45,6 +45,7 @@ Datasets can now declare a `url` instead of embedding their rows in the HTML.
 - Fixed `--dl2-text-muted`: referenced throughout the components and stylesheet but never defined, so anything using it fell back to an inherited color.
 - Fixed page-tab switching reusing same-positioned visuals across report pages, which leaked runtime state (sort, calendar view, ...) between pages.
 - New shared internals: `remote-dataset-utility`, `image-export-utility`, `useChartExport`, `datasetLoadState`, `downloadBlob`, and `materializeLocalDatasets` (the local half of `decompressDatasets`).
+- `DOCUMENTATION.md` is now a pointer to `docs/`, which is the sole reference. Maintaining both meant re-deriving the same facts twice, and the single-file copy had drifted: it still announced version 0.2.12, claimed every visual requires a `datasetId` (`card`, `tabs`, `tabgroup`, and `link` do not), described the template helpers as table-format-only after 0.4.1 made them work on records, documented `dtypes` values the code does not emit, and omitted `width`/`height`/`title`/`chartMargin` from every chart's prop table.
 - New test pages `test-calendar.html` and `test-remote-datasets.html` (with `sample-remote.json`, `sample-remote-nested.json`, `sample-remote.csv` fixtures); new docs `visuals/calendar.md`, `chart-export.md`, and `printing.md`.
 
 ## 0.4.1 — Tables Everywhere
