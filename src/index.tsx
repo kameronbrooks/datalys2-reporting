@@ -1,22 +1,58 @@
 import React, { useEffect, useRef, useState } from 'react';
 import ReactDOM from 'react-dom/client';
-import { AppContext, ModalContext } from './components/context/AppContext';
+import { flushSync } from 'react-dom';
+import { AppContext, DatasetStatus, ModalContext } from './components/context/AppContext';
 import { Headbar } from './components/Headbar';
 import { TabGroup } from './components/TabGroup';
 import { Modal } from './components/Modal';
 import { ApplicationData, Dataset, ReportModal } from './lib/types';
-import { decompressDatasets } from './lib/dataset-utility';
+import { materializeLocalDatasets, resolveDerivedDatasets } from './lib/dataset-utility';
+import { fetchRemoteDataset, hydrateRemoteDatasets, isRemoteDataset, pendingPlaceholder, remotePendingIds } from './lib/remote-dataset-utility';
 import { decompressGzipB64ToObject } from './lib/compression-utility';
 import { validateAppData } from './lib/validation-utility';
 import { getDatasetlessTypes, getKnownVisualTypes } from './components/component-registry';
 import { findPageIndexForTarget, requestNavigation, scrollToVisual } from './lib/navigation-utility';
 
+/**
+ * Substitutes empty stand-ins for datasets whose data has not arrived (or
+ * failed to). Visuals run their hooks before reaching the load-state guard,
+ * so every id they may reference must resolve to a structurally valid dataset.
+ * @param resolved The resolved dataset record.
+ * @param declarations The pristine declarations (for columns/format hints).
+ * @param pending Ids that are loading or failed.
+ */
+function withPlaceholders(
+    resolved: Record<string, Dataset>,
+    declarations: Record<string, Dataset>,
+    pending: Set<string>
+): Record<string, Dataset> {
+    const next = { ...resolved };
+    pending.forEach(id => {
+        next[id] = pendingPlaceholder(declarations[id] || ({} as Dataset), id);
+    });
+    return next;
+}
+
 function App() {
     const [datasets, setDatasets] = useState<Record<string, Dataset>>({});
+    const [datasetStatus, setDatasetStatus] = useState<Record<string, DatasetStatus>>({});
     const [isLoaded, setIsLoaded] = useState(false);
+    const [printMode, setPrintMode] = useState(false);
     const [activeModal, setActiveModal] = useState<ReportModal | null>(null);
     const [modalContext, setModalContext] = useState<ModalContext | null>(null);
     const [appData, setAppData] = useState<ApplicationData>({ pages: [], datasets: {} });
+
+    /**
+     * Dataset declarations after local materialization: remote datasets still
+     * hold only their `url`, and derived datasets keep `source`/`filter`/
+     * `aggregate` (resolveDerivedDatasets drops those from its output, so
+     * refreshes must re-derive from these pristine declarations).
+     */
+    const pristineRef = useRef<Record<string, Dataset>>({});
+    /** Most recent successful fetch per remote dataset id. */
+    const remoteRef = useRef<Record<string, Dataset>>({});
+    /** Ids whose fetch failed and has not since succeeded. */
+    const failedRef = useRef<Set<string>>(new Set());
 
     const openModal = (modalOrId: ReportModal | string, context?: ModalContext) => {
         setModalContext(context || null);
@@ -87,6 +123,8 @@ function App() {
     const documentLastUpdated = document.querySelector('meta[name="last-updated"]')?.getAttribute('content') || '';
     
     useEffect(() => {
+        const abortController = new AbortController();
+
         const loadData = async () => {
             const dataElement = document.getElementById('report-data');
             if (!dataElement) {
@@ -110,26 +148,127 @@ function App() {
 
             setAppData(parsedData);
 
-            // Decompress datasets if present (also resolves derived datasets)
-            let loadedDatasets: Record<string, Dataset> = parsedData.datasets || {};
-            if (parsedData.datasets) {
-                loadedDatasets = await decompressDatasets(parsedData.datasets, shouldGC);
-                setDatasets(loadedDatasets);
-            }
-
             // Validate the config and warn about common mistakes.
             // Opt out with <meta name="dl2-validate" content="false">.
             const validateOptOut = document.querySelector('meta[name="dl2-validate"]')?.getAttribute('content') === 'false';
-            if (!validateOptOut) {
-                validateAppData({ ...parsedData, datasets: loadedDatasets }, {
+            const validate = (ds: Record<string, Dataset>) => {
+                if (validateOptOut) return;
+                validateAppData({ ...parsedData, datasets: ds }, {
                     knownVisualTypes: getKnownVisualTypes(),
                     datasetlessTypes: getDatasetlessTypes()
                 });
+            };
+
+            // Materialize inline/compressed datasets and parse their dates.
+            const pristine = await materializeLocalDatasets(parsedData.datasets || {}, shouldGC);
+            pristineRef.current = pristine;
+
+            const remoteIds = Object.keys(pristine).filter(id => isRemoteDataset(pristine[id]));
+
+            if (remoteIds.length === 0) {
+                const resolved = resolveDerivedDatasets(pristine);
+                setDatasets(resolved);
+                validate(resolved);
+                setIsLoaded(true);
+                return;
             }
 
+            // Render the report immediately; remote datasets hydrate after.
+            const pending = remotePendingIds(pristine, remoteIds);
+            setDatasetStatus(Object.fromEntries([...pending].map(id => [id, { state: 'loading' as const }])));
+            setDatasets(withPlaceholders(resolveDerivedDatasets(pristine, pending), pristine, pending));
             setIsLoaded(true);
+
+            const { hydrated, errors } = await hydrateRemoteDatasets(pristine, abortController.signal);
+            if (abortController.signal.aborted) return;
+
+            remoteRef.current = hydrated;
+            failedRef.current = new Set(Object.keys(errors));
+            const failed = remotePendingIds(pristine, failedRef.current);
+            const resolved = withPlaceholders(
+                resolveDerivedDatasets({ ...pristine, ...hydrated }, failed), pristine, failed);
+            setDatasets(resolved);
+            setDatasetStatus(Object.fromEntries([...failed].map(id => [id, {
+                state: 'error' as const,
+                message: errors[id] || `source dataset could not be loaded`
+            }])));
+
+            // Config validation runs once the real columns exist — validating
+            // a not-yet-fetched dataset would flag every column as unknown.
+            validate(resolved);
         };
+
         loadData();
+        return () => abortController.abort();
+    }, []);
+
+    /**
+     * Auto-refresh for remote datasets declaring a `refreshInterval`.
+     * Each tick builds new dataset objects (visuals memoize on identity) and
+     * re-derives dependents; a failed tick keeps the last good data.
+     */
+    useEffect(() => {
+        if (!isLoaded) return;
+        const pristine = pristineRef.current;
+        const timers: number[] = [];
+
+        for (const id of Object.keys(pristine)) {
+            const declaration = pristine[id];
+            if (!isRemoteDataset(declaration)) continue;
+            const seconds = declaration.refreshInterval;
+            if (typeof seconds !== 'number' || seconds <= 0) continue;
+
+            timers.push(window.setInterval(async () => {
+                try {
+                    const fresh = await fetchRemoteDataset(declaration);
+                    remoteRef.current = { ...remoteRef.current, [id]: fresh };
+                    failedRef.current.delete(id);
+                    const failed = remotePendingIds(pristine, failedRef.current);
+                    setDatasets(withPlaceholders(
+                        resolveDerivedDatasets({ ...pristine, ...remoteRef.current }, failed), pristine, failed));
+                    setDatasetStatus(prev => {
+                        const next: Record<string, DatasetStatus> = {};
+                        for (const key of Object.keys(prev)) {
+                            if (!failed.has(key)) continue;
+                            next[key] = prev[key];
+                        }
+                        return next;
+                    });
+                } catch (error) {
+                    // Keep showing the last good data rather than flashing an error.
+                    console.warn(`[datalys2] Refresh failed for dataset "${id}":`, error);
+                }
+            }, seconds * 1000));
+        }
+
+        return () => timers.forEach(timer => window.clearInterval(timer));
+    }, [isLoaded]);
+
+    /**
+     * Print mode: render the whole report (all pages, all tabs, no scroll
+     * containers) while the browser is printing. flushSync commits the
+     * expanded DOM before the print snapshot is taken.
+     */
+    useEffect(() => {
+        const enterPrint = () => flushSync(() => {
+            setPrintMode(true);
+            setActiveModal(null);
+            setModalContext(null);
+        });
+        const exitPrint = () => setPrintMode(false);
+        const printQuery = window.matchMedia('print');
+        // matchMedia covers headless/programmatic printing, which does not
+        // always fire beforeprint.
+        const handleMediaChange = (event: MediaQueryListEvent) => event.matches ? enterPrint() : exitPrint();
+
+        window.addEventListener('beforeprint', enterPrint);
+        window.addEventListener('afterprint', exitPrint);
+        printQuery.addEventListener?.('change', handleMediaChange);
+        return () => {
+            window.removeEventListener('beforeprint', enterPrint);
+            window.removeEventListener('afterprint', exitPrint);
+            printQuery.removeEventListener?.('change', handleMediaChange);
+        };
     }, []);
 
     if (!isLoaded) {
@@ -143,9 +282,11 @@ function App() {
             openModal,
             closeModal,
             modalContext,
-            navigateTo
+            navigateTo,
+            datasetStatus,
+            printMode
         }}>
-            <div>
+            <div className="dl2-report-root">
                 <Headbar
                     title={documentTitle}
                     description={documentDescription}

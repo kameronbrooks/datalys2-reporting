@@ -14,6 +14,12 @@ export declare function toCSV(columns: string[], rows: Record<string, any>[]): s
  */
 export declare function toTSV(columns: string[], rows: Record<string, any>[]): string;
 /**
+ * Triggers a client-side download of a Blob.
+ * @param filename Name the file is saved under (extension included).
+ * @param blob The file contents.
+ */
+export declare function downloadBlob(filename: string, blob: Blob): void;
+/**
  * Triggers a client-side download of a CSV file.
  */
 export declare function downloadCSV(filename: string, csv: string): void;

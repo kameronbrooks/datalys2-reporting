@@ -24,7 +24,20 @@ export declare function findColumnIndex(column: string | number, dataset: Datase
  */
 export declare function toRecords(dataset: Dataset | undefined): Record<string, any>[];
 /**
- * Decompresses all datasets in a record if they have compressedData.
+ * Materializes locally-declared datasets: fills missing ids, decompresses
+ * gzip payloads, and parses date columns. Derived datasets are left as
+ * declarations — call resolveDerivedDatasets afterwards.
+ *
+ * Split out from decompressDatasets so remote datasets can be fetched
+ * between the two steps (derivation must wait for its source data).
+ * @param datasets The declared datasets.
+ * @param shouldGC If true, clears the compressed source script tags after decompression.
+ * @returns The same record with local datasets materialized.
+ */
+export declare function materializeLocalDatasets(datasets: Record<string, Dataset>, shouldGC?: boolean): Promise<Record<string, Dataset>>;
+/**
+ * Decompresses all datasets in a record if they have compressedData, then
+ * resolves derived datasets.
  * @param datasets
  * @param shouldGC If true, deletes the compressedData property and clears the source script tag after decompression.
  * @returns
@@ -37,6 +50,9 @@ export declare function decompressDatasets(datasets: Record<string, Dataset>, sh
  * sources are reported with a console warning and left unresolved (the
  * dataset keeps whatever `data` it declared, defaulting to empty).
  * @param datasets All datasets keyed by id.
+ * @param pendingIds Ids whose data has not arrived yet (remote datasets still
+ * loading, or failed). Datasets deriving from them are skipped silently —
+ * their declarations are left intact so a later pass can resolve them.
  * @returns The same record with derived datasets materialized.
  */
-export declare function resolveDerivedDatasets(datasets: Record<string, Dataset>): Record<string, Dataset>;
+export declare function resolveDerivedDatasets(datasets: Record<string, Dataset>, pendingIds?: Set<string>): Record<string, Dataset>;

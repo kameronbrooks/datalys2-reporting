@@ -11,6 +11,7 @@ import { ConditionalFormat, evaluateConditionalFormats } from "../../lib/conditi
 import { toRecords } from "../../lib/dataset-utility";
 import { ContextMenu, ContextMenuItem } from "../ContextMenu";
 import { VisualContainer } from "./VisualContainer";
+import { datasetLoadState } from "./dataset-load-state";
 
 export interface TableProps extends ReportVisual {
     columns?: string[]; // Optional: specific columns to show. If omitted, show all.
@@ -357,15 +358,21 @@ export const Table: React.FC<TableProps> = ({
     };
 
     // Pagination: by rows normally, by groups when grouped.
+    // Printing shows every row and expands every group — paper has no
+    // "next page" button and no disclosure triangles.
+    const printMode = !!ctx.printMode;
+    const effectivePageSize = printMode ? Number.MAX_SAFE_INTEGER : pageSize;
+    const effectivePage = printMode ? 1 : currentPage;
     const totalPages = groupedData
-        ? Math.ceil(groupedData.length / pageSize)
-        : Math.ceil(processedData.length / pageSize);
-    const paginatedData = processedData.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+        ? Math.ceil(groupedData.length / effectivePageSize)
+        : Math.ceil(processedData.length / effectivePageSize);
+    const paginatedData = processedData.slice((effectivePage - 1) * effectivePageSize, effectivePage * effectivePageSize);
     const paginatedGroups = groupedData
-        ? groupedData.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+        ? groupedData.slice((effectivePage - 1) * effectivePageSize, effectivePage * effectivePageSize)
         : null;
 
-    const isGroupCollapsed = (keyString: string): boolean => collapsedGroups[keyString] ?? allCollapsed;
+    const isGroupCollapsed = (keyString: string): boolean =>
+        printMode ? false : (collapsedGroups[keyString] ?? allCollapsed);
 
     const toggleGroup = (keyString: string) => {
         setCollapsedGroups(prev => ({ ...prev, [keyString]: !isGroupCollapsed(keyString) }));
@@ -509,8 +516,9 @@ export const Table: React.FC<TableProps> = ({
         });
     };
 
-    if (!dataset) {
-        return <div style={{ padding: 10, color: 'var(--dl2-error)' }}>Dataset '{datasetId}' not found.</div>;
+    const loadState = datasetLoadState(ctx, datasetId);
+    if (loadState || !dataset) {
+        return loadState ?? <div style={{ padding: 10, color: 'var(--dl2-error)' }}>Dataset '{datasetId}' not found.</div>;
     }
 
     const sortIndicator = (col: string) => {

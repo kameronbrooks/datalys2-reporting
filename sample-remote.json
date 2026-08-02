@@ -1,0 +1,19 @@
+{
+    "columns": ["Month", "Sales", "Region"],
+    "dtypes": ["str", "float", "str"],
+    "format": "table",
+    "data": [
+        ["Jan", 12400, "West"],
+        ["Feb", 13800, "West"],
+        ["Mar", 11950, "West"],
+        ["Apr", 15220, "West"],
+        ["May", 16100, "West"],
+        ["Jun", 14870, "West"],
+        ["Jan", 9800, "East"],
+        ["Feb", 10450, "East"],
+        ["Mar", 12300, "East"],
+        ["Apr", 11760, "East"],
+        ["May", 13400, "East"],
+        ["Jun", 14020, "East"]
+    ]
+}

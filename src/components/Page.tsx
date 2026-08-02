@@ -15,8 +15,8 @@ export const Page: React.FC<PageProps> = ({
     const { title, description, lastUpdated, rows } = page;
 
     return (
-        
-        <div>
+
+        <div className="dl2-page">
             <div className="dl2-page-report-header">
                 <h1>{title}</h1>
                 {lastUpdated && <div className="dl2-last-updated"><em>Last Updated: {lastUpdated}</em></div>}

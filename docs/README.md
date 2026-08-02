@@ -11,7 +11,7 @@ This folder is the full reference, one file per feature area. Every property, de
 | Doc | What it covers |
 |-----|----------------|
 | [Getting Started](getting-started.md) | The HTML skeleton, meta tags, the `report-data` script, a complete minimal report. |
-| [Datasets](datasets.md) | The four data formats, `dtypes` and date parsing, gzip compression, derived datasets. |
+| [Datasets](datasets.md) | The four data formats, `dtypes` and date parsing, gzip compression, remote (URL) datasets, derived datasets. |
 | [Pages & Layouts](pages-and-layouts.md) | Pages, row/column/grid layouts, responsive grids, flex sizing, common element properties. |
 
 ## Data shaping
@@ -39,6 +39,7 @@ This folder is the full reference, one file per feature area. Every property, de
 | Heatmap | `heatmap` | [visuals/heatmap.md](visuals/heatmap.md) |
 | Box plot | `boxplot` | [visuals/box-plot.md](visuals/box-plot.md) |
 | Gauge | `gauge` | [visuals/gauge.md](visuals/gauge.md) |
+| Calendar | `calendar` | [visuals/calendar.md](visuals/calendar.md) |
 | Tabs (container) | `tabs`, `tabgroup` | [visuals/tabs.md](visuals/tabs.md) |
 | Link | `link` | [visuals/link.md](visuals/link.md) |
 
@@ -48,6 +49,7 @@ This folder is the full reference, one file per feature area. Every property, de
 |-----|----------------|
 | [Thresholds](thresholds.md) | Pass/fail coloring for line, area, and clustered bar charts (`ThresholdConfig`). |
 | [Visual Elements](visual-elements.md) | `otherElements` annotations: trend lines, reference axes, markers, labels — with a per-visual support matrix. |
+| [Chart Image Export](chart-export.md) | Saving any chart as PNG or SVG from the right-click menu. |
 
 ## Report behavior
 
@@ -56,6 +58,7 @@ This folder is the full reference, one file per feature area. Every property, de
 | [Modals](modals.md) | Global modals, hover-expand `modalId`, trigger buttons, table/checklist row detail modals. |
 | [Links & Navigation](links-and-navigation.md) | Visual `id` anchors, hash links, deep links, cross-page and cross-tab navigation. |
 | [Persistent View State](persistent-view-state.md) | What user view changes persist in `localStorage`, report namespacing, per-visual and report-wide reset. |
+| [Printing & PDF](printing.md) | What changes when a report is printed: all pages and tabs expanded, unpaginated tables, forced light palette. |
 | [Validation](validation.md) | Every `[datalys2]` console warning the config validator emits, and how to fix each. |
 
 ## Live examples
@@ -69,6 +72,8 @@ The repo's root contains runnable test pages that double as working examples (se
 - [test-table-features.html](../test-table-features.html) — table UX, totals, formatting
 - [test-checklist.html](../test-checklist.html) — checklist features
 - [test-tabs.html](../test-tabs.html) — tab containers
+- [test-calendar.html](../test-calendar.html) — calendar views, mappings, event modals
+- [test-remote-datasets.html](../test-remote-datasets.html) — remote JSON/CSV datasets, extract paths, errors, auto-refresh
 - [test-gauge-ranges.html](../test-gauge-ranges.html) — gauge ranges
 - [test-area-chart-threshold.html](../test-area-chart-threshold.html) — threshold coloring
 

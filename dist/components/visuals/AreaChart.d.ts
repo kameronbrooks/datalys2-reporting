@@ -1,9 +1,10 @@
 import React from "react";
 import type { ReportVisual, ReportVisualElement, ColorProperty, ThresholdConfig } from "../../lib/types";
+import { ChartExportProps } from "./useChartExport";
 /**
  * Props for the AreaChart component.
  */
-export interface AreaChartProps extends ReportVisual {
+export interface AreaChartProps extends ReportVisual, ChartExportProps {
     /** Additional visual elements like markers or trend lines. */
     otherElements?: ReportVisualElement[];
     /** Column for the X-axis (categories or time). */

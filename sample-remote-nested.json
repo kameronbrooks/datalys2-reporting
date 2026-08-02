@@ -1,0 +1,18 @@
+{
+    "meta": {
+        "generated": "2026-08-02T09:00:00Z",
+        "source": "inventory-api",
+        "note": "Rows live under result.rows — reached with \"extract\": \"result.rows\"."
+    },
+    "result": {
+        "count": 6,
+        "rows": [
+            { "Category": "Strollers", "Units": 148, "Returns": 6 },
+            { "Category": "Car Seats", "Units": 212, "Returns": 11 },
+            { "Category": "Cribs", "Units": 94, "Returns": 3 },
+            { "Category": "Monitors", "Units": 167, "Returns": 9 },
+            { "Category": "Carriers", "Units": 121, "Returns": 4 },
+            { "Category": "High Chairs", "Units": 78, "Returns": 2 }
+        ]
+    }
+}

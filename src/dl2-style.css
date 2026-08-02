@@ -12,6 +12,7 @@
     
     --dl2-text-main: #333333;
     --dl2-text-secondary: #666666;
+    --dl2-text-muted: #767676;
     --dl2-text-no-items: #555555;
     --dl2-text-chart-title: #333333;
     --dl2-text-chart-desc: #666666;
@@ -73,6 +74,7 @@
         
         --dl2-text-main: #e0e0e0;
         --dl2-text-secondary: #b0b0b0;
+        --dl2-text-muted: #a8a8a8;
         --dl2-text-no-items: #a0a0a0;
         --dl2-text-chart-title: #ffffff;
         --dl2-text-chart-desc: #b0b0b0;
@@ -908,6 +910,25 @@ a:hover {
     font-style: italic;
 }
 
+/* Remote dataset load states */
+.dl2-dataset-loading {
+    min-height: 60px;
+    animation: dl2-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes dl2-pulse {
+    0%, 100% { opacity: 0.45; }
+    50% { opacity: 1; }
+}
+
+.dl2-dataset-error {
+    min-height: 60px;
+    color: var(--dl2-error);
+    font-style: normal;
+    text-align: center;
+    padding: 10px;
+}
+
 .dl2-visual-container {
     background-color: var(--dl2-bg-visual);
 }
@@ -964,12 +985,535 @@ a:hover {
     .dl2-kpi-title {
         font-size: 0.8em;
     }
-    
+
     .dl2-kpi-value {
         font-size: 1em;
     }
-    
+
     .dl2-kpi-desc {
         font-size: 0.65em;
+    }
+}
+
+/* --- Calendar --- */
+
+.dl2-calendar {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow-x: auto;
+}
+
+/* Toolbar */
+.dl2-calendar-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+    min-width: 420px;
+}
+
+.dl2-calendar-toolbar-nav {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.dl2-calendar-nav-btn,
+.dl2-calendar-today-btn {
+    padding: 4px 10px;
+    border: 1px solid var(--dl2-border-main);
+    background: var(--dl2-bg-main);
+    color: var(--dl2-text-main);
+    cursor: pointer;
+    border-radius: 4px;
+    font-size: 0.9em;
+    white-space: nowrap;
+}
+
+.dl2-calendar-nav-btn:hover,
+.dl2-calendar-today-btn:hover {
+    background-color: var(--dl2-bg-tab-hover);
+    border-color: var(--dl2-primary);
+}
+
+.dl2-calendar-range-label {
+    font-weight: bold;
+    font-size: 1.05em;
+    color: var(--dl2-text-main);
+    white-space: nowrap;
+}
+
+.dl2-calendar-view-switch {
+    display: inline-flex;
+    border: 1px solid var(--dl2-border-main);
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+.dl2-calendar-view-btn {
+    padding: 4px 12px;
+    border: none;
+    background: var(--dl2-bg-main);
+    color: var(--dl2-text-main);
+    cursor: pointer;
+    font-size: 0.9em;
+}
+
+.dl2-calendar-view-btn + .dl2-calendar-view-btn {
+    border-left: 1px solid var(--dl2-border-main);
+}
+
+.dl2-calendar-view-btn:hover {
+    background-color: var(--dl2-bg-tab-hover);
+}
+
+.dl2-calendar-view-btn--active,
+.dl2-calendar-view-btn--active:hover {
+    background-color: var(--dl2-primary);
+    color: var(--dl2-primary-text);
+}
+
+.dl2-calendar-empty-note {
+    color: var(--dl2-text-secondary);
+    font-style: italic;
+    font-size: 0.9em;
+    margin-bottom: 8px;
+}
+
+/* Month grid */
+.dl2-calendar-month-grid {
+    border: 1px solid var(--dl2-border-table);
+    border-radius: var(--dl2-default-border-radius);
+    overflow: hidden;
+    min-width: 420px;
+    user-select: none;
+}
+
+.dl2-calendar-weekdays {
+    background-color: var(--dl2-bg-tab);
+}
+
+.dl2-calendar-weekday {
+    padding: 4px 6px;
+    text-align: center;
+    font-size: 0.8em;
+    font-weight: bold;
+    color: var(--dl2-text-secondary);
+    border-bottom: 1px solid var(--dl2-border-table);
+}
+
+.dl2-calendar-weekday + .dl2-calendar-weekday {
+    border-left: 1px solid var(--dl2-border-table);
+}
+
+.dl2-calendar-week + .dl2-calendar-week .dl2-calendar-day-cell {
+    border-top: 1px solid var(--dl2-border-table);
+}
+
+.dl2-calendar-day-cell {
+    position: relative;
+    min-width: 0;
+    background-color: var(--dl2-bg-visual);
+}
+
+.dl2-calendar-day-cell + .dl2-calendar-day-cell {
+    border-left: 1px solid var(--dl2-border-table);
+}
+
+.dl2-calendar-day-cell--weekend {
+    background-color: var(--dl2-bg-table-alt);
+}
+
+.dl2-calendar-day-cell--out-month .dl2-calendar-day-number {
+    opacity: 0.4;
+}
+
+.dl2-calendar-day-number {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 22px;
+    margin: 2px;
+    padding: 0 3px;
+    float: right;
+    border-radius: 11px;
+    font-size: 0.85em;
+    color: var(--dl2-text-main);
+    cursor: pointer;
+}
+
+.dl2-calendar-day-number:hover {
+    background-color: var(--dl2-bg-tab-hover);
+}
+
+.dl2-calendar-day-number--today,
+.dl2-calendar-day-number--today:hover {
+    background-color: var(--dl2-primary);
+    color: var(--dl2-primary-text);
+    font-weight: bold;
+}
+
+/* Event bars/chips (month lanes + all-day rows) */
+.dl2-calendar-event-bar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 4px;
+    border-left: 4px solid;
+    border-radius: 3px;
+    font-size: 0.78em;
+    color: var(--dl2-text-main);
+    overflow: hidden;
+    white-space: nowrap;
+    box-sizing: border-box;
+}
+
+.dl2-calendar-event-bar--continues-left {
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+}
+
+.dl2-calendar-event-bar--continues-right {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+}
+
+.dl2-calendar-event-cont {
+    color: var(--dl2-text-secondary);
+}
+
+.dl2-calendar-event-time {
+    color: var(--dl2-text-secondary);
+    font-variant-numeric: tabular-nums;
+    flex-shrink: 0;
+}
+
+.dl2-calendar-event-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.dl2-calendar-more-btn {
+    position: absolute;
+    bottom: 2px;
+    left: 2px;
+    padding: 0 4px;
+    border: none;
+    background: transparent;
+    color: var(--dl2-link-color);
+    cursor: pointer;
+    font-size: 0.75em;
+}
+
+.dl2-calendar-more-btn:hover {
+    text-decoration: underline;
+}
+
+/* Week/day time grid */
+.dl2-calendar-timegrid {
+    border: 1px solid var(--dl2-border-table);
+    border-radius: var(--dl2-default-border-radius);
+    overflow: hidden;
+    min-width: 420px;
+}
+
+.dl2-calendar-gutter-spacer {
+    width: 56px;
+    flex-shrink: 0;
+}
+
+.dl2-calendar-col-header {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 6px 4px;
+    background-color: var(--dl2-bg-tab);
+    border-bottom: 1px solid var(--dl2-border-table);
+    border-left: 1px solid var(--dl2-border-table);
+    font-size: 0.85em;
+    color: var(--dl2-text-secondary);
+    user-select: none;
+}
+
+.dl2-calendar-col-header--today {
+    color: var(--dl2-text-main);
+    font-weight: bold;
+}
+
+.dl2-calendar-col-header-daynum {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 22px;
+    border-radius: 11px;
+}
+
+.dl2-calendar-col-header-daynum--today {
+    background-color: var(--dl2-primary);
+    color: var(--dl2-primary-text);
+}
+
+.dl2-calendar-allday-label {
+    font-size: 0.7em;
+    color: var(--dl2-text-secondary);
+    text-align: right;
+    padding: 4px 6px 0 0;
+    box-sizing: border-box;
+}
+
+.dl2-calendar-allday-row {
+    border-bottom: 1px solid var(--dl2-border-table);
+}
+
+.dl2-calendar-allday-cell {
+    position: relative;
+    border-left: 1px solid var(--dl2-border-table);
+}
+
+.dl2-calendar-timegrid-scroll {
+    overflow-y: auto;
+}
+
+.dl2-calendar-hour-gutter {
+    width: 56px;
+    flex-shrink: 0;
+    box-sizing: border-box;
+}
+
+.dl2-calendar-hour-label {
+    box-sizing: border-box;
+    padding: 2px 6px 0 0;
+    text-align: right;
+    font-size: 0.7em;
+    color: var(--dl2-text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.dl2-calendar-day-col {
+    min-width: 0;
+    border-left: 1px solid var(--dl2-border-table);
+}
+
+.dl2-calendar-hour-cell {
+    box-sizing: border-box;
+    border-bottom: 1px solid var(--dl2-border-table);
+}
+
+.dl2-calendar-time-event {
+    border-left: 4px solid;
+    border-radius: 3px;
+    padding: 2px 4px;
+    font-size: 0.75em;
+    color: var(--dl2-text-main);
+    overflow: hidden;
+    box-sizing: border-box;
+    z-index: 1;
+}
+
+.dl2-calendar-time-event-title {
+    font-weight: bold;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dl2-calendar-time-event-range {
+    color: var(--dl2-text-secondary);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.dl2-calendar-now-line {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 0;
+    border-top: 2px solid var(--dl2-error);
+    z-index: 2;
+    pointer-events: none;
+}
+
+.dl2-calendar-now-dot {
+    position: absolute;
+    left: -4px;
+    top: -5px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background-color: var(--dl2-error);
+}
+
+/* Print sections rendered in place of tab strips */
+.dl2-tabs-print-section + .dl2-tabs-print-section {
+    margin-top: 12px;
+}
+
+.dl2-tabs-print-title {
+    margin: 0 0 6px 0;
+    font-size: 1em;
+    color: var(--dl2-text-secondary);
+    border-bottom: 1px solid var(--dl2-border-table);
+    padding-bottom: 4px;
+}
+
+/* --- Print --- */
+
+@page {
+    margin: 12mm;
+}
+
+@media print {
+    /*
+     * Pin the light palette. The dark-scheme block above is a
+     * prefers-color-scheme query, which also matches when printing — without
+     * this, a reader on a dark OS prints pale text onto white paper. Coming
+     * later in the file, these win on source order without !important.
+     */
+    :root {
+        --dl2-bg-main: #ffffff;
+        --dl2-bg-report: #ffffff;
+        --dl2-bg-tab: #f0f0f0;
+        --dl2-bg-tab-hover: #ffffff;
+        --dl2-bg-tab-active: #ffffff;
+        --dl2-bg-no-items: #eeeeee;
+        --dl2-bg-table-alt: #f7f7f7;
+        --dl2-bg-visual: #ffffff;
+
+        --dl2-text-main: #000000;
+        --dl2-text-secondary: #444444;
+        --dl2-text-muted: #555555;
+        --dl2-text-no-items: #444444;
+        --dl2-text-chart-title: #000000;
+        --dl2-text-chart-desc: #444444;
+
+        --dl2-border-main: #999999;
+        --dl2-border-table: #bbbbbb;
+        --dl2-border-no-items: #888888;
+        --dl2-border-plain-th: #000000;
+        --dl2-border-plain-td: #dddddd;
+
+        --dl2-shadow: transparent;
+        --dl2-shadow-inset: transparent;
+
+        --dl2-headbar-bg: #ffffff;
+        --dl2-headbar-text: #000000;
+
+        --dl2-link-color: #00509d;
+    }
+
+    body {
+        background: #ffffff;
+    }
+
+    /* Keep status/highlight fills — they carry meaning, not decoration. */
+    .dl2-checklist-row,
+    .dl2-checklist-badge,
+    .dl2-table-group-row,
+    .dl2-calendar-event-bar,
+    .dl2-calendar-time-event,
+    .dl2-calendar-day-cell--weekend,
+    .dl2-checklist-progress-fill,
+    [class*="dl2-cf-"] {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
+
+    .dl2-head-bar {
+        border-bottom: 2px solid #000000;
+        color: #000000;
+    }
+
+    /* Interactive chrome has no meaning on paper */
+    .dl2-headbar-reset-btn,
+    .dl2-tab-group,
+    .dl2-table-search,
+    .dl2-table-toolbar-btn,
+    .dl2-table-pagination,
+    .dl2-checklist-chips,
+    .dl2-calendar-toolbar-nav,
+    .dl2-calendar-view-switch,
+    .dl2-calendar-more-btn,
+    .dl2-calendar-now-line,
+    .dl2-calendar-now-dot,
+    .dl2-modal-overlay,
+    .dl2-modal-trigger-btn,
+    .dl2-modal-icon-trigger,
+    .dl2-context-menu,
+    .dl2-link-visual {
+        display: none !important;
+    }
+
+    /*
+     * Release scroll containers and clipping so content is not cut off.
+     * These fight inline styles set by the components, hence !important.
+     */
+    .dl2-visual-container,
+    .dl2-table-container,
+    .dl2-calendar-timegrid-scroll,
+    .dl2-calendar,
+    .dl2-tabs-visual-body {
+        max-height: none !important;
+        overflow: visible !important;
+        box-shadow: none !important;
+    }
+
+    .dl2-calendar-toolbar,
+    .dl2-calendar-month-grid,
+    .dl2-calendar-timegrid {
+        min-width: 0 !important;
+    }
+
+    /* A sticky header cannot repeat across printed pages; a thead can. */
+    .dl2-table th {
+        position: static !important;
+    }
+
+    .dl2-table thead {
+        display: table-header-group;
+    }
+
+    .dl2-table tfoot {
+        display: table-footer-group;
+    }
+
+    /* Page breaks */
+    .dl2-page:not(:first-child) {
+        break-before: page;
+        page-break-before: always;
+    }
+
+    .dl2-visual-container,
+    .dl2-card,
+    .dl2-table tr,
+    .dl2-calendar-week {
+        break-inside: avoid;
+        page-break-inside: avoid;
+    }
+
+    .dl2-row-title,
+    .dl2-chart-title,
+    .dl2-tabs-print-title,
+    .dl2-page-report-header {
+        break-after: avoid;
+        page-break-after: avoid;
+    }
+
+    /* No animation or hover affordances in a static medium */
+    * {
+        animation: none !important;
+        transition: none !important;
+    }
+
+    .dl2-table-row--openable,
+    .dl2-calendar-day-number {
+        cursor: default !important;
     }
 }

@@ -6,11 +6,13 @@ import { findColumnIndex } from "../../lib/dataset-utility";
 import { resolveInterpolator } from "../../lib/color-utility";
 import { isDate, printDate } from "../../lib/date-utility";
 import { FloatingTooltip } from "./Tooltip";
+import { datasetLoadState } from "./dataset-load-state";
+import { useChartExport, ChartExportProps } from "./useChartExport";
 
 /**
  * Props for the Heatmap component.
  */
-export interface HeatmapProps extends ReportVisual {
+export interface HeatmapProps extends ReportVisual, ChartExportProps {
     /** Column for the X-axis categories. */
     xColumn?: string | number;
     /** Column for the Y-axis categories. */
@@ -68,6 +70,9 @@ function getCellValue(row: any, dataset: Dataset, columnIndex: number): any {
  * Renders a grid where cell colors represent values across two categorical dimensions.
  */
 export const Heatmap: React.FC<HeatmapProps> = ({
+    enableExport = true,
+    exportFileName,
+    contextMenu = true,
     id,
     datasetId,
     xColumn = 0,
@@ -124,6 +129,12 @@ export const Heatmap: React.FC<HeatmapProps> = ({
     }, []);
 
     const ctx = useContext(AppContext) || { datasets: {} };
+    const { onContextMenu: onChartContextMenu, exportMenu } = useChartExport({
+        containerRef,
+        filename: exportFileName || title || datasetId || 'heatmap',
+        enableExport,
+        contextMenu
+    });
     const dataset = ctx.datasets[datasetId];
 
     const resolvedMargin = useMemo(() => ({
@@ -249,7 +260,7 @@ export const Heatmap: React.FC<HeatmapProps> = ({
             <div className="dl2-heatmap dl2-visual-container" style={containerStyle} ref={containerRef}>
                 {title && <h3 className="dl2-chart-title">{title}</h3>}
                 {description && <p className="dl2-chart-description">{description}</p>}
-                <div className="dl2-chart-empty">{emptyLabel}</div>
+                {datasetLoadState(ctx, datasetId) ?? <div className="dl2-chart-empty">{emptyLabel}</div>}
             </div>
         );
     }
@@ -260,15 +271,16 @@ export const Heatmap: React.FC<HeatmapProps> = ({
     const showGradientLegend = Number.isFinite(valueExtent.min) && Number.isFinite(valueExtent.max);
 
     return (
-        <div className="dl2-heatmap dl2-visual-container" style={containerStyle} ref={containerRef}>
+        <div className="dl2-heatmap dl2-visual-container" style={containerStyle} ref={containerRef} onContextMenu={onChartContextMenu}>
             {title && <h3 className="dl2-chart-title">{title}</h3>}
             {description && <p className="dl2-chart-description">{description}</p>}
 
             <div style={{ flex: 1, width: "100%", minHeight: 0, position: "relative" }}>
                 <svg
                     className="dl2-chart-svg"
-                    width={chartWidth}
+                    width="100%"
                     height={height}
+                    viewBox={`0 0 ${chartWidth} ${height}`}
                     role="img"
                     aria-label={title ?? "Heatmap"}
                     style={{ display: "block", maxWidth: "100%" }}
@@ -476,6 +488,7 @@ export const Heatmap: React.FC<HeatmapProps> = ({
                     />
                 )}
             </div>
+            {exportMenu}
         </div>
     );
 };

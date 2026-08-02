@@ -20,6 +20,27 @@ export interface Dataset {
     filter?: FilterExpression;
     /** Group/aggregate applied after the filter (derived datasets only). */
     aggregate?: AggregateSpec;
+    /**
+     * Remote dataset: URL fetched at load time. When set, `data` (and
+     * usually `columns`/`dtypes`/`format`) may be omitted from the config —
+     * they come from the response. Visuals show a loading state until the
+     * fetch resolves. The endpoint must be CORS-accessible.
+     */
+    url?: string;
+    /**
+     * Dot-path to the rows inside a JSON response, e.g. "result.rows".
+     * JSON responses only; ignored for CSV.
+     */
+    extract?: string;
+    /** Response body type. Default 'json'. */
+    responseType?: 'json' | 'csv';
+    /** Extra request headers, e.g. { "Authorization": "Bearer ..." }. */
+    headers?: Record<string, string>;
+    /**
+     * Re-fetch the URL every N seconds. Omit (or 0) to fetch once.
+     * A failed refresh keeps the last good data.
+     */
+    refreshInterval?: number;
 }
 /**
  * Supported filter operators for client-side dataset filtering.

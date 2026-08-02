@@ -6,6 +6,7 @@ import { BreachIndicator, getBreachStatus, getBreachColor } from "./BreachIndica
 import { Tooltip } from "./Tooltip";
 import { findColumnIndex } from "../../lib/dataset-utility";
 import { isDate, printDate } from "../../lib/date-utility";
+import { datasetLoadState } from "./dataset-load-state";
 
 /**
  * Props for the KPI component.
@@ -164,7 +165,7 @@ export const KPI: React.FC<KPIProps> = ({
         return (
             <div className="dl2-kpi" style={emptyContainerStyle}>
                 {title && <div className="dl2-kpi-title">{title}</div>}
-                <div className="dl2-kpi-empty">(no value found)</div>
+                {datasetLoadState(ctx, datasetId) ?? <div className="dl2-kpi-empty">(no value found)</div>}
                 {description && <div className="dl2-kpi-desc">{description}</div>}
             </div>
         );

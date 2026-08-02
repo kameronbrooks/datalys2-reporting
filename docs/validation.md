@@ -115,7 +115,7 @@ Skipped when the visual declares an `aggregate` (the effective columns are the a
 
 | Check | Warning |
 |-------|---------|
-| Single-column props not in the dataset: `xColumn`, `yColumn`, `valueColumn`, `labelColumn`, `categoryColumn`, `groupBy`, `statusColumn`, `warningColumn` | `...: <prop> "<col>" is not a column of dataset "<id>" (columns: ...).` |
+| Single-column props not in the dataset: `xColumn`, `yColumn`, `valueColumn`, `labelColumn`, `categoryColumn`, `groupBy`, `statusColumn`, `warningColumn`, `dateColumn`, `startColumn`, `endColumn`, `titleColumn` | `...: <prop> "<col>" is not a column of dataset "<id>" (columns: ...).` |
 | Column-list props with a bad entry: `yColumns`, `columns`, `hiddenColumns`, `rowModalColumns` | `...: <prop> entry "<col>" is not a column of dataset "<id>".` |
 
 ### Modals and links
@@ -148,6 +148,34 @@ Skipped when the visual declares an `aggregate` (the effective columns are the a
 | Unknown `style` preset | `...conditionalFormats[N]: unknown style preset "<s>". Valid presets: success, warning, error, info, muted.` |
 | Cell-target rule with a compound `when` and no `columns` | `...conditionalFormats[N]: cell-target rule with a compound "when" needs an explicit "columns" array.` |
 | `columns` entry not a dataset column | `...conditionalFormats[N]: columns entry "<col>" is not a column of dataset "<id>".` |
+
+### Remote datasets
+
+| Check | Warning |
+|-------|---------|
+| Empty or non-string `url` | `Dataset "<id>": url must be a non-empty string.` |
+| Both `url` and `source` | `Dataset "<id>": declares both "url" and "source" — a dataset is either fetched or derived, not both. The url is used.` |
+| Unknown `responseType` | `Dataset "<id>": unknown responseType "<t>" (expected "json" or "csv"). Defaulting to json.` |
+| `extract` with a CSV response | `Dataset "<id>": "extract" only applies to JSON responses — ignored for csv.` |
+| Invalid `refreshInterval` | `Dataset "<id>": refreshInterval must be a positive number of seconds (or 0 to fetch once).` |
+| Malformed `headers` | `Dataset "<id>": headers must be an object of string values, e.g. { "Authorization": "Bearer ..." }.` |
+| Remote-only props without a `url` | `Dataset "<id>": extract, responseType have no effect without a "url".` |
+
+> When a report contains any remote dataset, config validation runs **once, after the fetches settle** — so column-name checks are made against the real response rather than an empty placeholder. A dataset whose fetch failed has no known columns, and column checks against it are skipped rather than reporting every column as missing.
+
+### Calendar
+
+| Check | Warning |
+|-------|---------|
+| Neither `dateColumn` nor `startColumn` | `...: calendar needs a "dateColumn" (single date) or a "startColumn" (with optional "endColumn").` |
+| Both `dateColumn` and `startColumn` set | `...: calendar has both "dateColumn" and "startColumn" — "dateColumn" wins and "startColumn"/"endColumn" are ignored.` |
+| `endColumn` without `startColumn` | `...: calendar "endColumn" has no effect without "startColumn".` |
+| Mapped date column has a non-date dtype | `...: <prop> "<col>" has dtype "<dtype>" — values will be parsed as dates at runtime; declare the column as "date" or "datetime" for reliable behavior.` |
+| Unknown `defaultView` | `...: unknown defaultView "<v>" (expected "month", "week", or "day") — falling back to "month".` |
+| Unparseable `defaultDate` | `...: defaultDate "<d>" is not a parseable date — falling back to today.` |
+| `dayStartHour` out of 0–23 | `...: dayStartHour must be a number between 0 and 23 — the calendar clamps it.` |
+| `dayEndHour` out of 1–24 | `...: dayEndHour must be a number between 1 and 24 — the calendar clamps it.` |
+| `dayEndHour` ≤ `dayStartHour` | `...: dayEndHour (<e>) must be greater than dayStartHour (<s>) — the calendar clamps it.` |
 
 ### Tabs containers (`tabs` / `tabgroup`)
 

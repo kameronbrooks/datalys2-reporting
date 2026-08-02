@@ -101,8 +101,25 @@ Datasets are defined in the `datasets` object. The key is the `datasetId` refere
 | `source` | `string` | Optional. Makes this a **derived dataset**: the ID of another dataset to derive from. See [Derived Datasets](#derived-datasets). |
 | `filter` | `FilterExpression` | Optional (derived datasets). Filter applied to the source dataset. See [Filtering & Aggregation](#filtering--aggregation). |
 | `aggregate` | `AggregateSpec` | Optional (derived datasets). Group/aggregate applied after the filter. |
+| `url` | `string` | Optional. Makes this a **remote dataset**, fetched at load time. See [Remote Datasets](#remote-datasets). |
+| `extract` | `string` | Optional (remote JSON). Dot-path to the rows inside the response, e.g. `"result.rows"`. |
+| `responseType` | `'json' \| 'csv'` | Optional (remote). How to parse the response body. Default `'json'`. |
+| `headers` | `object` | Optional (remote). Extra request headers. |
+| `refreshInterval` | `number` | Optional (remote). Re-fetch every N seconds. |
 
 > The inner `id` property may be omitted — it is filled in automatically from the dictionary key.
+
+#### Remote Datasets
+
+A dataset with a `url` is fetched when the report loads. The report renders immediately; visuals bound to it show a loading placeholder until the data arrives, and an inline error if the fetch fails. A JSON response may be a bare array of rows or a full `{ columns, dtypes, format, data }` object; CSV responses (`responseType: "csv"`) parse their header row into a records dataset. `refreshInterval` re-fetches periodically, swapping data in place. Derived datasets may point at a remote source. Endpoints must be CORS-accessible. Full reference: [docs/datasets.md](docs/datasets.md#remote-datasets).
+
+```json
+"sales": {
+    "url": "https://example.com/api/sales.json",
+    "extract": "result.rows",
+    "refreshInterval": 60
+}
+```
 
 **Example Dataset (Records Format):**
 ```json
@@ -819,6 +836,42 @@ Inactive tabs are unmounted, so charts re-measure correctly whenever their tab b
 }
 ```
 
+**15. Calendar (`type: "calendar"`)**
+
+A read-only month/week/day calendar (Teams-style) that renders dataset rows as events. Map either a single date column (`dateColumn`) or a start/end pair; timed (datetime) events appear on the hour grid in week/day views, all-day and multi-day events render as spanning bars. All calendar math and displayed times use **UTC**, consistent with date rendering everywhere else in the library. Full reference: [docs/visuals/calendar.md](docs/visuals/calendar.md).
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `dateColumn` | `string \| number` | Single date/datetime column (one event per row). Wins over `startColumn`. |
+| `startColumn` / `endColumn` | `string \| number` | Start/end pair for spanning events (`endColumn` optional). One of `dateColumn`/`startColumn` is required. |
+| `titleColumn` | `string \| number` | Event title column (default: first unmapped column). |
+| `categoryColumn` | `string \| number` | Optional tag column — colors events and drives the legend. |
+| `defaultView` | `"month" \| "week" \| "day"` | Initial view (default `"month"`). |
+| `defaultDate` | `string` | Initial anchor date, ISO (default: today). |
+| `weekStartsOn` | `0 \| 1` | Sunday (`0`, default) or Monday (`1`). |
+| `showWeekends` | `boolean` | Hide Sat/Sun columns when `false` (default `true`). |
+| `dayStartHour` / `dayEndHour` | `number` | Visible hour range in week/day views (defaults 0–24). |
+| `hourHeight` | `number` | Pixel height per hour row (default 48). |
+| `maxEventsPerDay` | `number` | Stacked bars per month cell before "+N more" (default 3). |
+| `timeFormat` | `"12h" \| "24h"` | Time label format (default `"12h"`). |
+| `maxHeight` | `number` | Max height of the scrollable hour grid (default 560). |
+| `color` / `showLegend` / `legendTitle` | — | Category palette and legend, as in other categorical visuals. |
+| `rowModal` / `rowModalId` / `rowModalColumns` / `rowModalTitle` | — | Double-click an event to open a detail modal — same API as table row modals. |
+| `persistState` | `boolean` | Persist the active view (default `true` when `id` is set). |
+
+```json
+{
+    "type": "calendar",
+    "id": "team-calendar",
+    "datasetId": "events",
+    "startColumn": "start",
+    "endColumn": "end",
+    "titleColumn": "title",
+    "categoryColumn": "kind",
+    "rowModal": true
+}
+```
+
 ## Filtering & Aggregation
 
 A single dataset can feed many visuals, each with its own client-side filter and/or aggregation — no need to pre-filter data before loading it. There are two mechanisms, powered by the same engine:
@@ -970,7 +1023,9 @@ Runtime view changes a user makes are saved in the browser's `localStorage` and 
 What persists (per visual, keyed by its `id`):
 
 - **Table**: sort keys, hidden columns, grouping.
+- **Checklist**: sort keys, hidden columns, status chips.
 - **Tabs**: the active tab.
+- **Calendar**: the active month/week/day view.
 
 Requirements & controls:
 
@@ -992,6 +1047,16 @@ To disable validation, add:
 ```html
 <meta name="dl2-validate" content="false">
 ```
+
+When the report contains remote datasets, validation runs once after the fetches settle, so column checks are made against the real response.
+
+## Exporting & Printing
+
+**Chart images.** Right-click any SVG chart for **Export PNG** / **Export SVG**. Theme colors and the visual's background are baked into the file so it renders correctly outside the report. Props: `enableExport` (default true), `exportFileName`, `contextMenu`. Full reference: [docs/chart-export.md](docs/chart-export.md).
+
+**Tables and checklists** export their data as CSV (Export button or right-click → Export CSV / Copy to clipboard).
+
+**Printing (Ctrl+P) / PDF.** Printing renders the *whole* report, not just the visible page: every report page in sequence, every tab flattened into titled sections, tables and checklists unpaginated with groups expanded, calendars without their "+N more" clamps, and scroll containers released. Interactive chrome is hidden and the light palette is pinned regardless of OS theme. For headless PDFs use `page.emulateMediaType('print')` then `page.pdf({ printBackground: true })`. Full reference: [docs/printing.md](docs/printing.md).
 
 ## Visual Elements
 

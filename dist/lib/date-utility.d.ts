@@ -61,3 +61,59 @@ export declare function printDatetime(date: Date, format?: string, useUTC?: bool
  * @returns
  */
 export declare function printDate(date: Date, format?: string, useUTC?: boolean): string;
+/** Full month names, January first. */
+export declare const MONTH_NAMES: string[];
+/** Abbreviated month names, Jan first. */
+export declare const MONTH_NAMES_SHORT: string[];
+/** Full weekday names, Sunday first (matches Date.getUTCDay()). */
+export declare const WEEKDAY_NAMES: string[];
+/** Abbreviated weekday names, Sun first. */
+export declare const WEEKDAY_NAMES_SHORT: string[];
+/**
+ * Returns UTC midnight of the given date's UTC calendar day.
+ */
+export declare function startOfUTCDay(date: Date): Date;
+/**
+ * Adds a number of days (may be negative) in UTC.
+ */
+export declare function addUTCDays(date: Date, days: number): Date;
+/**
+ * Adds a number of months (may be negative) in UTC, clamping the day of month
+ * (Jan 31 + 1 month → Feb 28/29).
+ */
+export declare function addUTCMonths(date: Date, months: number): Date;
+/**
+ * Returns UTC midnight of the first day of the week containing the date.
+ * @param weekStartsOn 0 = Sunday (default), 1 = Monday
+ */
+export declare function startOfUTCWeek(date: Date, weekStartsOn?: 0 | 1): Date;
+/**
+ * Returns UTC midnight of the first day of the date's month.
+ */
+export declare function startOfUTCMonth(date: Date): Date;
+/**
+ * Returns UTC midnight of the last day of the date's month.
+ */
+export declare function endOfUTCMonth(date: Date): Date;
+/**
+ * True when both dates fall on the same UTC calendar day.
+ */
+export declare function isSameUTCDay(a: Date, b: Date): boolean;
+/**
+ * Stable YYYY-MM-DD key for the date's UTC calendar day.
+ */
+export declare function dateKeyUTC(date: Date): string;
+/**
+ * Whole days from a's UTC midnight to b's UTC midnight (b - a).
+ */
+export declare function diffUTCDays(a: Date, b: Date): number;
+/**
+ * Formats a time-of-day label, e.g. (9, 30, '12h') → "9:30 AM",
+ * (9, 0, '24h') → "09:00". Minutes are omitted in 12h format when zero
+ * ("9 AM") to keep hour-gutter labels compact.
+ */
+export declare function formatHourLabel(hours: number, minutes: number, format?: '12h' | '24h'): string;
+/**
+ * Formats a Date's UTC time of day using formatHourLabel.
+ */
+export declare function formatTimeUTC(date: Date, format?: '12h' | '24h'): string;

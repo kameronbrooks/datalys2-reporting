@@ -1,6 +1,7 @@
 import React from "react";
 import type { ReportVisual, ReportVisualElement, ColorProperty } from "../../lib/types";
-export interface ScatterPlotProps extends ReportVisual {
+import { ChartExportProps } from "./useChartExport";
+export interface ScatterPlotProps extends ReportVisual, ChartExportProps {
     otherElements?: ReportVisualElement[];
     xColumn?: string | number;
     yColumn?: string | number;

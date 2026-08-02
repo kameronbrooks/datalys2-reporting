@@ -238,10 +238,12 @@ function validateElement(
     if (anyEl.conditionalFormats) validateConditionalFormats(anyEl.conditionalFormats, dataset, desc);
 
     // Column-name references common across visuals
-    const columnProps = ['xColumn', 'yColumn', 'valueColumn', 'labelColumn', 'categoryColumn', 'groupBy', 'statusColumn', 'warningColumn'];
+    const columnProps = ['xColumn', 'yColumn', 'valueColumn', 'labelColumn', 'categoryColumn', 'groupBy', 'statusColumn', 'warningColumn', 'dateColumn', 'startColumn', 'endColumn', 'titleColumn'];
     // Note: when filter/aggregate is present the effective columns may differ
     // (aggregates emit renamed columns), so skip column checks in that case.
-    if (dataset && dataset.columns && !anyEl.aggregate) {
+    // An empty column list means the schema is unknown (e.g. a remote dataset
+    // whose fetch failed) — checking against it would flag every column.
+    if (dataset && dataset.columns && dataset.columns.length > 0 && !anyEl.aggregate) {
         columnProps.forEach(prop => {
             const val = anyEl[prop];
             if (typeof val === 'string' && val.length > 0 && !dataset.columns.includes(val)) {
@@ -259,6 +261,47 @@ function validateElement(
                 });
             }
         });
+    }
+
+    // Calendar: mapping and view-config sanity checks
+    if (visualType === 'calendar') {
+        if (anyEl.dateColumn === undefined && anyEl.startColumn === undefined) {
+            warn(`${desc}: calendar needs a "dateColumn" (single date) or a "startColumn" (with optional "endColumn").`);
+        }
+        if (anyEl.dateColumn !== undefined && anyEl.startColumn !== undefined) {
+            warn(`${desc}: calendar has both "dateColumn" and "startColumn" — "dateColumn" wins and "startColumn"/"endColumn" are ignored.`);
+        }
+        if (anyEl.endColumn !== undefined && anyEl.startColumn === undefined) {
+            warn(`${desc}: calendar "endColumn" has no effect without "startColumn".`);
+        }
+        if (dataset && dataset.columns && dataset.dtypes && !anyEl.aggregate) {
+            ['dateColumn', 'startColumn', 'endColumn'].forEach(prop => {
+                const val = anyEl[prop];
+                if (typeof val === 'string' && dataset.columns.includes(val)) {
+                    const dtype = dataset.dtypes[dataset.columns.indexOf(val)];
+                    if (dtype !== 'date' && dtype !== 'datetime') {
+                        warn(`${desc}: ${prop} "${val}" has dtype "${dtype}" — values will be parsed as dates at runtime; declare the column as "date" or "datetime" for reliable behavior.`);
+                    }
+                }
+            });
+        }
+        if (anyEl.defaultView !== undefined && !['month', 'week', 'day'].includes(anyEl.defaultView)) {
+            warn(`${desc}: unknown defaultView "${anyEl.defaultView}" (expected "month", "week", or "day") — falling back to "month".`);
+        }
+        if (anyEl.defaultDate !== undefined && isNaN(new Date(anyEl.defaultDate).getTime())) {
+            warn(`${desc}: defaultDate "${anyEl.defaultDate}" is not a parseable date — falling back to today.`);
+        }
+        const sh = anyEl.dayStartHour;
+        const eh = anyEl.dayEndHour;
+        if (sh !== undefined && (typeof sh !== 'number' || sh < 0 || sh > 23)) {
+            warn(`${desc}: dayStartHour must be a number between 0 and 23 — the calendar clamps it.`);
+        }
+        if (eh !== undefined && (typeof eh !== 'number' || eh < 1 || eh > 24)) {
+            warn(`${desc}: dayEndHour must be a number between 1 and 24 — the calendar clamps it.`);
+        }
+        if (typeof sh === 'number' && typeof eh === 'number' && eh <= sh) {
+            warn(`${desc}: dayEndHour (${eh}) must be greater than dayStartHour (${sh}) — the calendar clamps it.`);
+        }
     }
 
     // Tabs container: validate children recursively
@@ -284,7 +327,8 @@ function validateElement(
 }
 
 /**
- * Validates derived dataset definitions (datasets with a "source").
+ * Validates derived dataset definitions (datasets with a "source") and
+ * remote dataset definitions (datasets with a "url").
  */
 function validateDatasets(data: ApplicationData): void {
     const datasets = data.datasets || {};
@@ -297,6 +341,34 @@ function validateDatasets(data: ApplicationData): void {
             }
             if (ds.filter) validateFilterExpression(ds.filter, sourceDs, `dataset "${id}".filter`);
             if (ds.aggregate) validateAggregateSpec(ds.aggregate, sourceDs, `dataset "${id}".aggregate`);
+        }
+
+        if (ds.url !== undefined) {
+            if (typeof ds.url !== 'string' || ds.url.length === 0) {
+                warn(`Dataset "${id}": url must be a non-empty string.`);
+            }
+            if (ds.source) {
+                warn(`Dataset "${id}": declares both "url" and "source" — a dataset is either fetched or derived, not both. The url is used.`);
+            }
+            if (ds.responseType !== undefined && !['json', 'csv'].includes(ds.responseType)) {
+                warn(`Dataset "${id}": unknown responseType "${ds.responseType}" (expected "json" or "csv"). Defaulting to json.`);
+            }
+            if (ds.extract !== undefined && ds.responseType === 'csv') {
+                warn(`Dataset "${id}": "extract" only applies to JSON responses — ignored for csv.`);
+            }
+            if (ds.refreshInterval !== undefined && (typeof ds.refreshInterval !== 'number' || ds.refreshInterval < 0)) {
+                warn(`Dataset "${id}": refreshInterval must be a positive number of seconds (or 0 to fetch once).`);
+            }
+            if (ds.headers !== undefined
+                && (typeof ds.headers !== 'object' || Array.isArray(ds.headers)
+                    || Object.values(ds.headers).some(v => typeof v !== 'string'))) {
+                warn(`Dataset "${id}": headers must be an object of string values, e.g. { "Authorization": "Bearer ..." }.`);
+            }
+        } else {
+            const remoteOnly = ['extract', 'responseType', 'headers', 'refreshInterval'].filter(p => ds[p] !== undefined);
+            if (remoteOnly.length > 0) {
+                warn(`Dataset "${id}": ${remoteOnly.join(', ')} ${remoteOnly.length === 1 ? 'has' : 'have'} no effect without a "url".`);
+            }
         }
     }
 }

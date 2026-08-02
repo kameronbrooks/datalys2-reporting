@@ -1,9 +1,10 @@
 import React from "react";
 import type { ReportVisual, ColorProperty } from "../../lib/types";
+import { ChartExportProps } from "./useChartExport";
 /**
  * Props for the Histogram component.
  */
-export interface HistogramProps extends ReportVisual {
+export interface HistogramProps extends ReportVisual, ChartExportProps {
     /** Column to bin for the histogram. */
     column?: string | number;
     /** Number of bins to generate. Defaults to 10. */

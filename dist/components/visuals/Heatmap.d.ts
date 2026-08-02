@@ -1,9 +1,10 @@
 import React from "react";
 import type { ReportVisual, ColorProperty } from "../../lib/types";
+import { ChartExportProps } from "./useChartExport";
 /**
  * Props for the Heatmap component.
  */
-export interface HeatmapProps extends ReportVisual {
+export interface HeatmapProps extends ReportVisual, ChartExportProps {
     /** Column for the X-axis categories. */
     xColumn?: string | number;
     /** Column for the Y-axis categories. */

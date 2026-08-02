@@ -8,6 +8,8 @@ import { VisualLegend } from "./VisualLegend";
 import { resolveColors } from "../../lib/color-utility";
 import { isDate, printDate } from "../../lib/date-utility";
 import { FloatingTooltip } from "./Tooltip";
+import { datasetLoadState } from "./dataset-load-state";
+import { useChartExport, ChartExportProps } from "./useChartExport";
 
 export interface PieChartDatum {
     id?: string;
@@ -31,7 +33,7 @@ export interface PieChartDatum {
  * @property {Partial<Record<"top" | "right" | "bottom" | "left", number>>} [chartMargin] - The margin around the chart area.
  * @property {string[]} [colors] - An array of colors to use for the pie slices.
  */
-export interface PieChartProps extends ReportVisual {
+export interface PieChartProps extends ReportVisual, ChartExportProps {
     categoryColumn?: string | number;
     valueColumn?: string | number;
     title?: string;
@@ -51,6 +53,9 @@ export interface PieChartProps extends ReportVisual {
 const defaultMargin = { top: 50, right: 50, bottom: 50, left: 50 }
 
 export const PieChart: React.FC<PieChartProps> = ({
+    enableExport = true,
+    exportFileName,
+    contextMenu = true,
     categoryColumn = 0,
     valueColumn = 1,
     datasetId,
@@ -131,6 +136,12 @@ export const PieChart: React.FC<PieChartProps> = ({
     }
 
     const ctx = useContext(AppContext) || { datasets: {} };
+    const { onContextMenu: onChartContextMenu, exportMenu } = useChartExport({
+        containerRef,
+        filename: exportFileName || title || datasetId || 'pie',
+        enableExport,
+        contextMenu
+    });
     const data = generatePieChartDatum(ctx.datasets[datasetId]) as PieChartDatum[];
 
     // Resolve margins with defaults
@@ -250,20 +261,21 @@ export const PieChart: React.FC<PieChartProps> = ({
             <div className="dl2-pie-chart dl2-visual-container" style={containerStyle} ref={containerRef}>
                 {title && <h3 className="dl2-chart-title">{title}</h3>}
                 {description && <p className="dl2-chart-description">{description}</p>}
-                <div className="dl2-chart-empty">No data available.</div>
+                {datasetLoadState(ctx, datasetId) ?? <div className="dl2-chart-empty">No data available.</div>}
             </div>
         );
     }
     return (
-        <div className="dl2-pie-chart dl2-visual-container" style={containerStyle} ref={containerRef}>
+        <div className="dl2-pie-chart dl2-visual-container" style={containerStyle} ref={containerRef} onContextMenu={onChartContextMenu}>
             {title && <h3 className="dl2-chart-title">{title}</h3>}
             {description && <p className="dl2-chart-description">{description}</p>}
 
             <div style={{ flex: 1, width: "100%", minHeight: 0, position: "relative" }}>
                 <svg
                     className="dl2-chart-svg"
-                    width={chartWidth}
+                    width="100%"
                     height={chartHeight}
+                    viewBox={`0 0 ${chartWidth} ${chartHeight}`}
                     role="img"
                     aria-label={title ?? "Pie chart"}
                     style={{ display: "block", maxWidth: "100%" }}
@@ -378,6 +390,7 @@ export const PieChart: React.FC<PieChartProps> = ({
                     items={legendItems}
                 />
             )}
+            {exportMenu}
         </div>
     );
 };

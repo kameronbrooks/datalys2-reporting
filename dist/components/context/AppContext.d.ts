@@ -8,6 +8,14 @@ export interface ModalContext {
     row?: Record<string, any>;
     datasetId?: string;
 }
+/**
+ * Load state of a remote dataset. Datasets with no entry are ready.
+ */
+export interface DatasetStatus {
+    state: 'loading' | 'error';
+    /** Human-readable failure reason when state is 'error'. */
+    message?: string;
+}
 export interface AppContextProps {
     datasets: Record<string, Dataset>;
     modals: ReportModal[];
@@ -20,5 +28,15 @@ export interface AppContextProps {
      * tab), scrolls to it, and highlights it briefly.
      */
     navigateTo: (targetId: string) => void;
+    /**
+     * Load status of remote datasets, keyed by dataset id. A missing entry
+     * means the dataset is ready (the normal case for inline datasets).
+     */
+    datasetStatus?: Record<string, DatasetStatus>;
+    /**
+     * True while the report is being printed. Visuals use this to render
+     * their full content (all pages/tabs/rows, no scroll containers).
+     */
+    printMode?: boolean;
 }
 export declare const AppContext: React.Context<AppContextProps>;

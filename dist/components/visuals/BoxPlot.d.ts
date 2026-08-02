@@ -1,12 +1,13 @@
 import React from "react";
 import type { ReportVisual, ColorProperty } from "../../lib/types";
+import { ChartExportProps } from "./useChartExport";
 /**
  * Props for the BoxPlot component.
  * Supports two modes:
  * 1. Pre-calculated: Provide min, q1, median, q3, max columns.
  * 2. Raw Data: Provide a dataColumn and it will calculate the statistics.
  */
-export interface BoxPlotProps extends ReportVisual {
+export interface BoxPlotProps extends ReportVisual, ChartExportProps {
     minColumn?: string | number;
     q1Column?: string | number;
     medianColumn?: string | number;

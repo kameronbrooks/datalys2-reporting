@@ -6,11 +6,13 @@ import { ReportVisualElementsLayer } from "./elements/ReportVisualElementsLayer"
 import { resolveColors, getColor } from "../../lib/color-utility";
 import { isDate, printDate } from "../../lib/date-utility";
 import { FloatingTooltip } from "./Tooltip";
+import { datasetLoadState } from "./dataset-load-state";
+import { useChartExport, ChartExportProps } from "./useChartExport";
 
 /**
  * Props for the Histogram component.
  */
-export interface HistogramProps extends ReportVisual {
+export interface HistogramProps extends ReportVisual, ChartExportProps {
     /** Column to bin for the histogram. */
     column?: string | number;
     /** Number of bins to generate. Defaults to 10. */
@@ -35,6 +37,9 @@ const defaultMargin = { top: 20, right: 20, bottom: 50, left: 50 };
  * Visualizes the distribution of a numerical dataset by grouping values into bins.
  */
 export const Histogram: React.FC<HistogramProps> = ({
+    enableExport = true,
+    exportFileName,
+    contextMenu = true,
     column = 0,
     bins = 10,
     datasetId,
@@ -75,6 +80,12 @@ export const Histogram: React.FC<HistogramProps> = ({
     }, []);
 
     const ctx = useContext(AppContext) || { datasets: {} };
+    const { onContextMenu: onChartContextMenu, exportMenu } = useChartExport({
+        containerRef,
+        filename: exportFileName || title || datasetId || 'histogram',
+        enableExport,
+        contextMenu
+    });
     const dataset = ctx.datasets[datasetId];
 
     /** Helper to find column index by name or index. */
@@ -157,14 +168,14 @@ export const Histogram: React.FC<HistogramProps> = ({
     if (!dataset) {
         return (
             <div className="dl2-histogram dl2-visual-container" style={{ padding: padding ?? 10, margin: margin ?? 0, border: border ? '1px solid var(--dl2-border-main)' : undefined }}>
-                <div className="dl2-chart-empty">Dataset not found: {datasetId}</div>
+                {datasetLoadState(ctx, datasetId) ?? <div className="dl2-chart-empty">Dataset not found: {datasetId}</div>}
             </div>
         );
     }
 
     return (
         <div 
-            ref={containerRef}
+            ref={containerRef} onContextMenu={onChartContextMenu}
             className="dl2-histogram dl2-visual-container"
             style={{ 
                 padding: padding ?? 10, 
@@ -343,6 +354,7 @@ export const Histogram: React.FC<HistogramProps> = ({
                     }
                 />
             )}
+            {exportMenu}
         </div>
     );
 };

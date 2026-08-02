@@ -52,8 +52,11 @@ If the reader re-sorts by `region`, that sort survives a reload. `defaultSort` r
 | Table | Sort keys (including multi-sort order), hidden columns, active grouping column. |
 | Checklist | Sort keys, hidden columns, hidden status chips (the All / Pending / Due Soon / Overdue / Complete selection). |
 | Tabs (`tabs` / `tabgroup`) | The active tab index. |
+| Calendar | The active view (month / week / day). The anchor date deliberately resets to `defaultDate`/today on every load. |
 
 Everything else is deliberately session-only: table/checklist **search text**, the **current page** of pagination, and **collapsed group** state reset on every load.
+
+Note that pagination and collapsed groups are also ignored when [printing](printing.md) — paper shows every row.
 
 ## Configuration
 

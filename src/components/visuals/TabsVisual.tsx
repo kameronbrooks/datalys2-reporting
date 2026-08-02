@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useContext, useEffect, useRef, useState } from "react";
 import { Layout, LayoutElement } from "../../lib/types";
+import { AppContext } from "../context/AppContext";
 import { PageRow } from "../PageRow";
 import { TabStrip } from "../TabStrip";
 import { VisualContainer } from "./VisualContainer";
@@ -52,6 +53,7 @@ export const TabsVisual: React.FC<TabsVisualProps> = ({
     persistState
 }) => {
     const validTabs = Array.isArray(tabs) ? tabs.filter(tab => tab && typeof tab === 'object') : [];
+    const { printMode } = useContext(AppContext);
     const persistenceEnabled = (persistState ?? true) && !!id;
     const [activeIndex, setActiveIndex] = useState(() => {
         const saved = persistenceEnabled ? loadVisualState<{ activeTab?: number }>(id!) : null;
@@ -103,9 +105,34 @@ export const TabsVisual: React.FC<TabsVisualProps> = ({
         );
     }
 
+    const tabLayout = (tab: TabsVisualTab): Layout =>
+        tab.layout ?? { type: 'layout', direction: 'row', children: tab.children ?? [] };
+
     const activeTab = validTabs[Math.min(activeIndex, validTabs.length - 1)];
-    const activeLayout: Layout = activeTab.layout
-        ?? { type: 'layout', direction: 'row', children: activeTab.children ?? [] };
+    const activeLayout: Layout = tabLayout(activeTab);
+
+    // Printing flattens the tab strip into sequential titled sections so no
+    // tab's content is missing from the page.
+    if (printMode) {
+        return (
+            <VisualContainer
+                padding={padding ?? 0}
+                margin={margin}
+                border={border}
+                shadow={shadow}
+                flex={flex}
+                title={title}
+                description={description}
+            >
+                {validTabs.map((tab, index) => (
+                    <div key={index} className="dl2-tabs-print-section">
+                        <h4 className="dl2-tabs-print-title">{tab.title || `Tab ${index + 1}`}</h4>
+                        <PageRow layout={tabLayout(tab)} />
+                    </div>
+                ))}
+            </VisualContainer>
+        );
+    }
 
     return (
         <VisualContainer

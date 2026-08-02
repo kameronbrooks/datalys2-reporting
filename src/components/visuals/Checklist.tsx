@@ -10,6 +10,7 @@ import { ConditionalFormat, evaluateConditionalFormats } from "../../lib/conditi
 import { toRecords } from "../../lib/dataset-utility";
 import { ContextMenu, ContextMenuItem } from "../ContextMenu";
 import { VisualContainer } from "./VisualContainer";
+import { datasetLoadState } from "./dataset-load-state";
 
 /**
  * Task status, in urgency order (most urgent first). The checklist is
@@ -305,8 +306,12 @@ export const Checklist: React.FC<ChecklistProps> = ({
     }, [searchedData]);
     const progressPercent = searchedData.length > 0 ? (completedCount / searchedData.length) * 100 : 0;
 
-    const totalPages = Math.ceil(processedData.length / pageSize);
-    const paginatedData = processedData.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+    // Printing shows every row — paper has no "next page" button.
+    const printMode = !!ctx.printMode;
+    const effectivePageSize = printMode ? Number.MAX_SAFE_INTEGER : pageSize;
+    const effectivePage = printMode ? 1 : currentPage;
+    const totalPages = Math.ceil(processedData.length / effectivePageSize);
+    const paginatedData = processedData.slice((effectivePage - 1) * effectivePageSize, effectivePage * effectivePageSize);
 
     const toggleStatus = (status: ChecklistStatus) => {
         setCurrentPage(1);
@@ -475,8 +480,9 @@ export const Checklist: React.FC<ChecklistProps> = ({
         });
     };
 
-    if (!dataset) {
-        return <div style={{ padding: 10, color: 'var(--dl2-error)' }}>Dataset '{datasetId}' not found.</div>;
+    const loadState = datasetLoadState(ctx, datasetId);
+    if (loadState || !dataset) {
+        return loadState ?? <div style={{ padding: 10, color: 'var(--dl2-error)' }}>Dataset '{datasetId}' not found.</div>;
     }
 
     const sortIndicator = (col: string) => {

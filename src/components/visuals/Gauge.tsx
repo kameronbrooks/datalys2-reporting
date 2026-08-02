@@ -5,6 +5,8 @@ import type { ReportVisual, Dataset, ColorProperty } from "../../lib/types";
 import { findColumnIndex } from "../../lib/dataset-utility";
 import { resolveColors, getColor } from "../../lib/color-utility";
 import { FloatingTooltip } from "./Tooltip";
+import { datasetLoadState } from "./dataset-load-state";
+import { useChartExport, ChartExportProps } from "./useChartExport";
 
 export interface GaugeRange {
     from?: number | null;
@@ -16,7 +18,7 @@ export interface GaugeRange {
 /**
  * Props for the Gauge component.
  */
-export interface GaugeProps extends ReportVisual {
+export interface GaugeProps extends ReportVisual, ChartExportProps {
     /** Column name or index to use for the gauge value. Defaults to 0. */
     valueColumn?: string | number;
     /** Row index to read the value from. Defaults to 0. */
@@ -70,6 +72,9 @@ export interface GaugeProps extends ReportVisual {
 const defaultMargin = { top: 20, right: 20, bottom: 20, left: 20 };
 
 export const Gauge: React.FC<GaugeProps> = ({
+    enableExport = true,
+    exportFileName,
+    contextMenu = true,
     valueColumn = 0,
     rowIndex = 0,
     datasetId,
@@ -126,6 +131,12 @@ export const Gauge: React.FC<GaugeProps> = ({
     }, []);
 
     const ctx = useContext(AppContext) || { datasets: {} };
+    const { onContextMenu: onChartContextMenu, exportMenu } = useChartExport({
+        containerRef,
+        filename: exportFileName || title || datasetId || 'gauge',
+        enableExport,
+        contextMenu
+    });
     const dataset = ctx.datasets[datasetId];
 
     const resolvedMargin = useMemo(() => ({
@@ -242,7 +253,7 @@ export const Gauge: React.FC<GaugeProps> = ({
             >
                 {title && <h3 className="dl2-chart-title">{title}</h3>}
                 {description && <p className="dl2-chart-description">{description}</p>}
-                <div className="dl2-chart-empty">No data available.</div>
+                {datasetLoadState(ctx, datasetId) ?? <div className="dl2-chart-empty">No data available.</div>}
             </div>
         );
     }
@@ -366,7 +377,7 @@ export const Gauge: React.FC<GaugeProps> = ({
 
     return (
         <div
-            ref={containerRef}
+            ref={containerRef} onContextMenu={onChartContextMenu}
             className="dl2-gauge dl2-visual-container"
             style={containerStyle}
         >
@@ -376,8 +387,9 @@ export const Gauge: React.FC<GaugeProps> = ({
             <div style={{ flex: 1, width: "100%", minHeight: 0, position: "relative" }}>
                 <svg
                     className="dl2-chart-svg"
-                    width={chartWidth}
+                    width="100%"
                     height={height}
+                    viewBox={`0 0 ${chartWidth} ${height}`}
                     role="img"
                     aria-label={title ?? "Gauge"}
                     style={{ display: "block", maxWidth: "100%" }}
@@ -626,6 +638,7 @@ export const Gauge: React.FC<GaugeProps> = ({
                     })}
                 </div>
             )}
+            {exportMenu}
         </div>
     );
 };

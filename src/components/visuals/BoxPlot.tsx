@@ -6,6 +6,8 @@ import { findColumnIndex } from "../../lib/dataset-utility";
 import { resolveColors, getColor } from "../../lib/color-utility";
 import { isDate, printDate } from "../../lib/date-utility";
 import { FloatingTooltip } from "./Tooltip";
+import { datasetLoadState } from "./dataset-load-state";
+import { useChartExport, ChartExportProps } from "./useChartExport";
 
 /**
  * Props for the BoxPlot component.
@@ -13,7 +15,7 @@ import { FloatingTooltip } from "./Tooltip";
  * 1. Pre-calculated: Provide min, q1, median, q3, max columns.
  * 2. Raw Data: Provide a dataColumn and it will calculate the statistics.
  */
-export interface BoxPlotProps extends ReportVisual {
+export interface BoxPlotProps extends ReportVisual, ChartExportProps {
     // Mode 1: Pre-calculated columns
     minColumn?: string | number;
     q1Column?: string | number;
@@ -64,6 +66,9 @@ interface BoxPlotData {
  * Visualizes the distribution of data through quartiles.
  */
 export const BoxPlot: React.FC<BoxPlotProps> = ({
+    enableExport = true,
+    exportFileName,
+    contextMenu = true,
     datasetId,
     minColumn,
     q1Column,
@@ -110,6 +115,12 @@ export const BoxPlot: React.FC<BoxPlotProps> = ({
     }, []);
 
     const ctx = useContext(AppContext) || { datasets: {} };
+    const { onContextMenu: onChartContextMenu, exportMenu } = useChartExport({
+        containerRef,
+        filename: exportFileName || title || datasetId || 'boxplot',
+        enableExport,
+        contextMenu
+    });
     const dataset = ctx.datasets[datasetId];
 
     const resolvedMargin = useMemo(() => ({
@@ -295,7 +306,7 @@ export const BoxPlot: React.FC<BoxPlotProps> = ({
             <div className="dl2-box-plot dl2-visual-container" style={containerStyle} ref={containerRef}>
                 {title && <h3 className="dl2-chart-title">{title}</h3>}
                 {description && <p className="dl2-chart-description">{description}</p>}
-                <div className="dl2-chart-empty">No data available or invalid configuration.</div>
+                {datasetLoadState(ctx, datasetId) ?? <div className="dl2-chart-empty">No data available or invalid configuration.</div>}
             </div>
         );
     }
@@ -303,7 +314,7 @@ export const BoxPlot: React.FC<BoxPlotProps> = ({
     return (
         <div 
             className="dl2-box-plot dl2-visual-container"
-            ref={containerRef}
+            ref={containerRef} onContextMenu={onChartContextMenu}
             style={containerStyle}
         >
             {title && <h3 className="dl2-chart-title">{title}</h3>}
@@ -537,6 +548,7 @@ export const BoxPlot: React.FC<BoxPlotProps> = ({
                     }
                 />
             )}
+            {exportMenu}
         </div>
     );
 };

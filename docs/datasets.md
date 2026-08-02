@@ -2,7 +2,7 @@
 
 Every data-driven visual reads from a dataset declared in the top-level `datasets` object of your report configuration. The dictionary key is the dataset id — the value visuals reference through their `datasetId` property. One dataset can feed any number of visuals, and each visual can additionally slice it with its own `filter`/`aggregate` ([Filtering & Aggregation](filtering-and-aggregation.md)).
 
-Datasets come in four data formats, can carry per-column data types (`dtypes`) that drive date parsing and numeric handling, can be stored gzip-compressed in separate script tags, and can be *derived* from other datasets by declaring a `source` plus a filter and/or aggregation.
+Datasets come in four data formats, can carry per-column data types (`dtypes`) that drive date parsing and numeric handling, can be stored gzip-compressed in separate script tags, can be fetched from a URL at load time, and can be *derived* from other datasets by declaring a `source` plus a filter and/or aggregation.
 
 ## Minimal example
 
@@ -36,6 +36,11 @@ Datasets come in four data formats, can carry per-column data types (`dtypes`) t
 | `source` | string | — | Makes this a **derived dataset**: the id of another dataset to derive from. When set, `data`/`columns`/`dtypes`/`format` may be omitted — they are computed from the source. |
 | `filter` | FilterExpression | — | Derived datasets only: filter applied to the source. Full grammar in [Filtering & Aggregation](filtering-and-aggregation.md#filter-expressions). |
 | `aggregate` | AggregateSpec | — | Derived datasets only: group/aggregate applied after the filter. See [Filtering & Aggregation](filtering-and-aggregation.md#aggregate-specs). |
+| `url` | string | — | Makes this a **remote dataset**: fetched at load time. `data` (and usually `columns`/`dtypes`/`format`) may be omitted. See [Remote datasets](#remote-datasets). |
+| `extract` | string | — | Remote JSON only: dot-path to the rows inside the response, e.g. `"result.rows"`. |
+| `responseType` | `"json"` \| `"csv"` | `"json"` | Remote only: how to parse the response body. |
+| `headers` | object | — | Remote only: extra request headers, e.g. `{ "Authorization": "Bearer ..." }`. |
+| `refreshInterval` | number | — | Remote only: re-fetch every N seconds. Omit (or `0`) to fetch once. |
 
 ## The four formats
 
@@ -169,6 +174,101 @@ Decompressing large base64 strings leaves both the original string and the decom
 ```
 
 When present, after decompression the library clears the `textContent` of every script tag referenced by a `compressedData` property, deletes the `compressedData` property from the dataset, and sets its `compression` back to `"none"` — allowing the garbage collector to free the base64 strings. It also clears the `report-data` script's own text after parsing.
+
+## Remote datasets
+
+A dataset with a `url` is fetched when the report loads instead of being embedded in the HTML. The report renders immediately; visuals bound to a pending dataset show a loading placeholder and fill in when the data arrives.
+
+```json
+{
+    "datasets": {
+        "sales": {
+            "url": "https://example.com/api/sales.json"
+        }
+    }
+}
+```
+
+### JSON responses
+
+The response may be either shape:
+
+**A bare array of rows** — the declaration supplies whatever else is needed. Rows that are objects are treated as `records` (columns default to the first row's keys); rows that are arrays are treated as `table` and need a `columns` list in the declaration.
+
+```json
+[
+    { "region": "West", "amount": 1200 },
+    { "region": "East", "amount": 900 }
+]
+```
+
+**A full dataset object** — `columns`, `dtypes`, and `format` in the response override the declaration:
+
+```json
+{
+    "columns": ["region", "amount"],
+    "dtypes": ["str", "float"],
+    "format": "table",
+    "data": [["West", 1200], ["East", 900]]
+}
+```
+
+When the rows are nested inside a wrapper, point `extract` at them with a dot-path:
+
+```json
+{
+    "inventory": {
+        "url": "https://example.com/api/inventory",
+        "extract": "result.rows"
+    }
+}
+```
+
+### CSV responses
+
+Set `responseType: "csv"`. The first line is the header row, and the result is a `records`-format dataset. Numeric-looking values are converted automatically; declare `dtypes` to control date parsing (recommended whenever the CSV contains dates):
+
+```json
+{
+    "tasks": {
+        "url": "https://example.com/exports/tasks.csv",
+        "responseType": "csv",
+        "columns": ["Task", "Due", "Owner", "Done"],
+        "dtypes": ["str", "date", "str", "bool"]
+    }
+}
+```
+
+`extract` does not apply to CSV and is ignored (with a validation warning).
+
+### Auto-refresh
+
+`refreshInterval` re-fetches the URL every N seconds — useful for dashboards left open on a screen:
+
+```json
+{
+    "live": {
+        "url": "https://example.com/api/live.json",
+        "refreshInterval": 30
+    }
+}
+```
+
+Refreshes swap the data in place: visuals keep their view state and never flash a loading placeholder. If a refresh fails, the last good data stays on screen and the failure is logged to the console.
+
+### Errors and derived datasets
+
+A fetch that fails (network error, non-2xx status, unparseable body) leaves an inline error in every visual bound to that dataset, plus one `[datalys2]` console warning naming the dataset and the URL. The rest of the report is unaffected.
+
+Derived datasets (`source`) can point at a remote dataset. Derivation waits for the fetch, so the derived data appears together with its source — and re-runs on every auto-refresh.
+
+### Tips & gotchas
+
+- **The endpoint must be CORS-accessible.** A report opened from `file://` sends `Origin: null`, so the server needs a permissive `Access-Control-Allow-Origin`. The repo's `dev-cdn-server.js` already does this for local testing.
+- **Config validation runs after the fetch** when any remote dataset is present, so column-name warnings reflect the real response.
+- **Credentials do not belong in a report.** `headers` is embedded in the HTML in plain text — treat any token there as public.
+- **Date parsing works exactly as for inline data**: `dtypes` of `date`/`datetime` are converted after the response is parsed.
+- **`url` and `source` are mutually exclusive** — a dataset is either fetched or derived. The validator warns if both are set.
 
 ## Derived datasets
 

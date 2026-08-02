@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.5.0 — Calendar, Remote Datasets, Chart Export & Print
+
+Four features: a **Calendar visual**, **remote datasets** fetched from a URL (with auto-refresh), **PNG/SVG export** for every chart, and a **print/PDF stylesheet** that expands the whole report onto paper.
+
+### Remote datasets
+
+Datasets can now declare a `url` instead of embedding their rows in the HTML.
+
+- **JSON or CSV** (`responseType`). A JSON response may be a bare array of rows or a full `{ columns, dtypes, format, data }` object (response fields win over the declaration); `extract` reaches rows nested in a wrapper (`"result.rows"`). CSV parses its header row into a records dataset, with declared `dtypes` still driving date conversion.
+- **Non-blocking load:** the report renders immediately and visuals bound to a pending dataset show a loading placeholder, then fill in. A failed fetch shows an inline error in exactly those visuals plus one console warning; the rest of the report is unaffected.
+- **`refreshInterval`** re-fetches every N seconds. Refreshes swap data in place — no flicker, no lost view state — and a failed refresh keeps the last good data.
+- **Derived datasets** (`source`) can derive from a remote dataset; derivation waits for the fetch and re-runs on every refresh.
+- **`headers`** for tokens (documented as public — a report's config is plain text). Endpoints must be CORS-accessible.
+- Config validation now runs **after** the fetches settle when remote datasets are present, so column checks see the real response.
+
+### Chart image export
+
+- Right-click any of the 10 SVG charts for **Export PNG** / **Export SVG**; props `enableExport`, `exportFileName`, `contextMenu` mirror the table's export API.
+- Exports resolve the theme: CSS custom properties are baked into the file (a standalone SVG has no `:root` cascade), the visual's background is carried over so dark-theme charts stay legible on white, and PNG renders at 2× scale. Works from `file://`.
+- The chart's `<svg>` is exported; the surrounding HTML title, description, and legend are not.
+
+### Print & PDF
+
+- Printing (Ctrl+P or headless `page.pdf`) now renders the **entire** report: every page in sequence, every tab of a `tabs` visual flattened into titled sections, tables and checklists unpaginated with groups expanded, and calendars with their `+N more` clamps released.
+- Scroll containers and clipping are released, interactive chrome is hidden, table headers repeat across sheets, and page breaks avoid splitting visuals.
+- The light palette is pinned for print — `prefers-color-scheme: dark` also matches the print medium, which would otherwise put pale text on white paper. Status colors survive via `print-color-adjust`.
+- Both `beforeprint` and `matchMedia('print')` are handled, so headless PDF generation gets the fully expanded layout.
+
+### Calendar visual
+
+- **Three views** with a toolbar (prev/next/Today, range label, Month | Week | Day switcher): a month grid with true spanning bars for multi-day events (lane stacking, week-edge continuation styling, "+N more" overflow that drills into day view), and week/day views with an all-day section plus a scrollable hour grid.
+- **Flexible mappings:** a single `dateColumn`, or `startColumn` + `endColumn` for spanning events; `titleColumn` and optional `categoryColumn` for tag-based coloring with a legend (`color` palettes as in other categorical visuals).
+- **Datetime support:** `date`-dtype columns become all-day events, `datetime` columns become timed events placed on the hour grid; overlapping timed events lay out side-by-side; a current-time line marks "now" on today's column. Configurable `dayStartHour`/`dayEndHour`/`hourHeight`, `timeFormat` (`12h`/`24h`), `weekStartsOn`, `showWeekends`.
+- **Event detail modals:** double-click (or right-click → Open details) with the same API as table row modals — built-in (`rowModal`, `rowModalColumns`, `rowModalTitle`) or custom row-templated (`rowModalId` + `{{ row.Column }}`).
+- **Persistent view state:** the active view (month/week/day) persists when the visual has an `id`; per-visual Reset view in the context menu, and participation in the report-wide reset.
+- **UTC throughout:** all calendar math and displayed times use UTC, matching date rendering in tables and charts so the calendar never disagrees with other visuals over the same dataset.
+
+### Supporting changes
+
+- New UTC calendar helpers in `date-utility` (`startOfUTCWeek`, `addUTCMonths`, `isSameUTCDay`, month/weekday name constants, 12h/24h hour labels, ...).
+- New validation warnings for calendar mappings (missing/conflicting date mappings, non-date dtypes, bad `defaultView`/`defaultDate`, out-of-range hour bounds) and for remote datasets (bad `url`, `url`+`source`, unknown `responseType`, `extract` on CSV, invalid `refreshInterval`/`headers`, remote-only props without a `url`).
+- All charts now size themselves with a `viewBox`, so they scale into whatever width they are given (notably the printed page) instead of relying on a resize round-trip. `ScatterPlot` no longer overflows narrow containers.
+- Fixed `--dl2-text-muted`: referenced throughout the components and stylesheet but never defined, so anything using it fell back to an inherited color.
+- Fixed page-tab switching reusing same-positioned visuals across report pages, which leaked runtime state (sort, calendar view, ...) between pages.
+- New shared internals: `remote-dataset-utility`, `image-export-utility`, `useChartExport`, `datasetLoadState`, `downloadBlob`, and `materializeLocalDatasets` (the local half of `decompressDatasets`).
+- New test pages `test-calendar.html` and `test-remote-datasets.html` (with `sample-remote.json`, `sample-remote-nested.json`, `sample-remote.csv` fixtures); new docs `visuals/calendar.md`, `chart-export.md`, and `printing.md`.
+
 ## 0.4.1 — Tables Everywhere
 
 Checklist parity with tables, plus per-column and conditional formatting for both. The checklist remains **read-only by design** — status always comes from the dataset.

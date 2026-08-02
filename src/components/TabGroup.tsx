@@ -1,5 +1,6 @@
-import React from "react";
+import React, { useContext } from "react";
 import { ReportPage } from "../lib/types"
+import { AppContext } from "./context/AppContext";
 import { Page } from "./Page";
 import { TabStrip } from "./TabStrip";
 
@@ -13,6 +14,7 @@ export interface TabGroupProps {
 
 export const TabGroup: React.FC<TabGroupProps> = ({ pages, activeIndex: controlledIndex, onSelect }) => {
     const [internalIndex, setInternalIndex] = React.useState(0);
+    const { printMode } = useContext(AppContext);
     const activeIndex = controlledIndex ?? internalIndex;
     const handleSelect = (index: number) => {
         if (onSelect) {
@@ -30,7 +32,14 @@ export const TabGroup: React.FC<TabGroupProps> = ({ pages, activeIndex: controll
                 onSelect={handleSelect}
             />
             <div>
-                <Page page={pages[activeIndex]} />
+                {/* Keyed by page index so switching pages remounts the content —
+                    otherwise React reuses same-positioned visuals across pages,
+                    leaking their runtime state (sort, view, ...) between pages.
+                    Printing renders every page in order; the keys stay distinct
+                    so that isolation still holds. */}
+                {printMode
+                    ? pages.map((page, index) => <Page key={index} page={page} />)
+                    : <Page key={activeIndex} page={pages[activeIndex]} />}
             </div>
         </div>
     );

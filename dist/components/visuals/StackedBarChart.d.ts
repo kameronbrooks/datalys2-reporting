@@ -1,6 +1,7 @@
 import React from "react";
 import type { ReportVisual, ReportVisualElement, ColorProperty } from "../../lib/types";
-export interface StackedBarChartProps extends ReportVisual {
+import { ChartExportProps } from "./useChartExport";
+export interface StackedBarChartProps extends ReportVisual, ChartExportProps {
     otherElements?: ReportVisualElement[];
     xColumn?: string | number;
     yColumns?: string | string[];

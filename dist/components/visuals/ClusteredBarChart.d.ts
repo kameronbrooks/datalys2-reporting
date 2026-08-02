@@ -1,9 +1,10 @@
 import React from "react";
 import type { ReportVisual, ReportVisualElement, ColorProperty, ThresholdConfig } from "../../lib/types";
+import { ChartExportProps } from "./useChartExport";
 /**
  * Props for the ClusteredBarChart component.
  */
-export interface ClusteredBarChartProps extends ReportVisual {
+export interface ClusteredBarChartProps extends ReportVisual, ChartExportProps {
     /** Additional visual elements like markers or trend lines. */
     otherElements?: ReportVisualElement[];
     /** Column to use for the X-axis (categories). */

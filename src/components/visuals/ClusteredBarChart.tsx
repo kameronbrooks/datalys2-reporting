@@ -7,11 +7,13 @@ import { ReportVisualElementsLayer } from "./elements/ReportVisualElementsLayer"
 import { resolveColors } from "../../lib/color-utility";
 import { isDate, printDate } from "../../lib/date-utility";
 import { FloatingTooltip } from "./Tooltip";
+import { datasetLoadState } from "./dataset-load-state";
+import { useChartExport, ChartExportProps } from "./useChartExport";
 
 /**
  * Props for the ClusteredBarChart component.
  */
-export interface ClusteredBarChartProps extends ReportVisual {
+export interface ClusteredBarChartProps extends ReportVisual, ChartExportProps {
     /** Additional visual elements like markers or trend lines. */
     otherElements?: ReportVisualElement[];
     /** Column to use for the X-axis (categories). */
@@ -52,6 +54,9 @@ const defaultMargin = { top: 20, right: 20, bottom: 50, left: 50 };
  * Renders a bar chart where multiple series are grouped (clustered) for each category.
  */
 export const ClusteredBarChart: React.FC<ClusteredBarChartProps> = ({
+    enableExport = true,
+    exportFileName,
+    contextMenu = true,
     xColumn = 0,
     yColumns = [1],
     datasetId,
@@ -96,6 +101,12 @@ export const ClusteredBarChart: React.FC<ClusteredBarChartProps> = ({
     }, []);
 
     const ctx = useContext(AppContext) || { datasets: {} };
+    const { onContextMenu: onChartContextMenu, exportMenu } = useChartExport({
+        containerRef,
+        filename: exportFileName || title || datasetId || 'clustered-bar',
+        enableExport,
+        contextMenu
+    });
     const dataset = ctx.datasets[datasetId];
 
     /** Helper to find column index by name or index. */
@@ -260,21 +271,22 @@ export const ClusteredBarChart: React.FC<ClusteredBarChartProps> = ({
             <div className="dl2-clustered-bar-chart dl2-visual-container" style={containerStyle} ref={containerRef}>
                 {title && <h3 className="dl2-chart-title">{title}</h3>}
                 {description && <p className="dl2-chart-description">{description}</p>}
-                <div className="dl2-chart-empty">No data available.</div>
+                {datasetLoadState(ctx, datasetId) ?? <div className="dl2-chart-empty">No data available.</div>}
             </div>
         );
     }
 
     return (
-        <div className="dl2-clustered-bar-chart dl2-visual-container" style={containerStyle} ref={containerRef}>
+        <div className="dl2-clustered-bar-chart dl2-visual-container" style={containerStyle} ref={containerRef} onContextMenu={onChartContextMenu}>
             {title && <h3 className="dl2-chart-title">{title}</h3>}
             {description && <p className="dl2-chart-description">{description}</p>}
 
             <div style={{ flex: 1, width: "100%", minHeight: 0, position: "relative" }}>
                 <svg
                     className="dl2-chart-svg"
-                    width={chartWidth}
+                    width="100%"
                     height={height}
+                    viewBox={`0 0 ${chartWidth} ${height}`}
                     role="img"
                     aria-label={title ?? "Clustered Bar Chart"}
                     style={{ display: "block", maxWidth: "100%" }}
@@ -501,6 +513,7 @@ export const ClusteredBarChart: React.FC<ClusteredBarChartProps> = ({
                     items={legendItems}
                 />
             )}
+            {exportMenu}
         </div>
     );
 };

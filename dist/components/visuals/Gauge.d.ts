@@ -1,5 +1,6 @@
 import React from "react";
 import type { ReportVisual, ColorProperty } from "../../lib/types";
+import { ChartExportProps } from "./useChartExport";
 export interface GaugeRange {
     from?: number | null;
     to?: number | null;
@@ -9,7 +10,7 @@ export interface GaugeRange {
 /**
  * Props for the Gauge component.
  */
-export interface GaugeProps extends ReportVisual {
+export interface GaugeProps extends ReportVisual, ChartExportProps {
     /** Column name or index to use for the gauge value. Defaults to 0. */
     valueColumn?: string | number;
     /** Row index to read the value from. Defaults to 0. */

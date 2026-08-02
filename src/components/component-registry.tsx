@@ -15,6 +15,7 @@ import { BoxPlot } from "./visuals/BoxPlot";
 import { Gauge } from "./visuals/Gauge";
 import { TabsVisual } from "./visuals/TabsVisual";
 import { LinkVisual } from "./visuals/LinkVisual";
+import { Calendar } from "./visuals/Calendar";
 import { AppContext } from "./context/AppContext";
 import { AggregateSpec, FilterExpression } from "../lib/types";
 import { applyFilter } from "../lib/filter-utility";
@@ -44,6 +45,7 @@ const componentRegistry: { [key: string]: RegistryEntry } = {
     'tabs': { component: TabsVisual, requiresDataset: false },
     'tabgroup': { component: TabsVisual, requiresDataset: false },
     'link': { component: LinkVisual, requiresDataset: false },
+    'calendar': { component: Calendar, requiresDataset: true },
     // Add other components here as needed
 };
 
@@ -82,6 +84,8 @@ const DataScope: React.FC<{
     const value = useMemo(() => {
         let ds = ctx.datasets[datasetId];
         if (!ds) return ctx;
+        // A remote dataset that has not arrived has no rows to shape yet.
+        if (ctx.datasetStatus?.[datasetId]) return ctx;
         if (filter) ds = applyFilter(ds, filter);
         if (aggregate) ds = aggregateDataset(ds, aggregate);
         return { ...ctx, datasets: { ...ctx.datasets, [datasetId]: ds } };

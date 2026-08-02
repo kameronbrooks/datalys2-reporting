@@ -8,8 +8,10 @@ import { ReportVisualElementsLayer } from "./elements/ReportVisualElementsLayer"
 import { resolveColors } from "../../lib/color-utility";
 import { isDate, printDate } from "../../lib/date-utility";
 import { FloatingTooltip } from "./Tooltip";
+import { datasetLoadState } from "./dataset-load-state";
+import { useChartExport, ChartExportProps } from "./useChartExport";
 
-export interface ScatterPlotProps extends ReportVisual {
+export interface ScatterPlotProps extends ReportVisual, ChartExportProps {
     otherElements?: ReportVisualElement[];
     xColumn?: string | number;
     yColumn?: string | number;
@@ -35,6 +37,9 @@ export interface ScatterPlotProps extends ReportVisual {
 const defaultMargin = { top: 20, right: 20, bottom: 50, left: 50 };
 
 export const ScatterPlot: React.FC<ScatterPlotProps> = ({
+    enableExport = true,
+    exportFileName,
+    contextMenu = true,
     xColumn = 0,
     yColumn = 1,
     categoryColumn,
@@ -83,6 +88,12 @@ export const ScatterPlot: React.FC<ScatterPlotProps> = ({
     }, []);
 
     const ctx = useContext(AppContext) || { datasets: {} };
+    const { onContextMenu: onChartContextMenu, exportMenu } = useChartExport({
+        containerRef,
+        filename: exportFileName || title || datasetId || 'scatter',
+        enableExport,
+        contextMenu
+    });
     const dataset = ctx.datasets[datasetId];
 
     // Resolve margins with defaults
@@ -201,9 +212,23 @@ export const ScatterPlot: React.FC<ScatterPlotProps> = ({
         return { x1, y1, x2, y2 };
     }, [showTrendline, stats, xScale]);
 
+    const loadState = datasetLoadState(ctx, datasetId);
+    if (loadState) {
+        return (
+            <div
+                className="dl2-scatter-plot dl2-visual-container"
+                ref={containerRef}
+                style={{ padding: padding ?? 10, margin: margin ?? 0, flex: flex ?? 1 }}
+            >
+                {title && <h3 className="dl2-chart-title" style={{ textAlign: 'center' }}>{title}</h3>}
+                {loadState}
+            </div>
+        );
+    }
+
     return (
-        <div 
-            ref={containerRef}
+        <div
+            ref={containerRef} onContextMenu={onChartContextMenu}
             className="dl2-scatter-plot dl2-visual-container"
             style={{
                 padding: padding ?? 10,
@@ -220,7 +245,7 @@ export const ScatterPlot: React.FC<ScatterPlotProps> = ({
             {description && <p className="dl2-chart-description" style={{ textAlign: 'center' }}>{description}</p>}
             
             <div style={{ position: 'relative', width: '100%', height: height }}>
-                <svg className="dl2-chart-svg" width={chartWidth} height={height}>
+                <svg className="dl2-chart-svg" width="100%" height={height} viewBox={`0 0 ${chartWidth} ${height}`} style={{ display: "block", maxWidth: "100%" }}>
                     <g transform={`translate(${resolvedMargin.left},${resolvedMargin.top})`}>
                         {/* Background Grid lines */}
                         <g className="grid-lines">
@@ -402,6 +427,7 @@ export const ScatterPlot: React.FC<ScatterPlotProps> = ({
                     {description}
                 </div>
             )}
+            {exportMenu}
         </div>
     );
 };

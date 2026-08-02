@@ -7,8 +7,10 @@ import { ReportVisualElementsLayer } from "./elements/ReportVisualElementsLayer"
 import { resolveColors } from "../../lib/color-utility";
 import { isDate, printDate } from "../../lib/date-utility";
 import { FloatingTooltip } from "./Tooltip";
+import { datasetLoadState } from "./dataset-load-state";
+import { useChartExport, ChartExportProps } from "./useChartExport";
 
-export interface StackedBarChartProps extends ReportVisual {
+export interface StackedBarChartProps extends ReportVisual, ChartExportProps {
     otherElements?: ReportVisualElement[];
     xColumn?: string | number;
     yColumns?: string | string[];
@@ -29,6 +31,9 @@ export interface StackedBarChartProps extends ReportVisual {
 const defaultMargin = { top: 20, right: 20, bottom: 50, left: 50 };
 
 export const StackedBarChart: React.FC<StackedBarChartProps> = ({
+    enableExport = true,
+    exportFileName,
+    contextMenu = true,
     xColumn = 0,
     yColumns = [1],
     datasetId,
@@ -72,6 +77,12 @@ export const StackedBarChart: React.FC<StackedBarChartProps> = ({
     }, []);
 
     const ctx = useContext(AppContext) || { datasets: {} };
+    const { onContextMenu: onChartContextMenu, exportMenu } = useChartExport({
+        containerRef,
+        filename: exportFileName || title || datasetId || 'stacked-bar',
+        enableExport,
+        contextMenu
+    });
     const dataset = ctx.datasets[datasetId];
 
     /**
@@ -211,21 +222,22 @@ export const StackedBarChart: React.FC<StackedBarChartProps> = ({
             <div className="dl2-stacked-bar-chart dl2-visual-container" style={containerStyle} ref={containerRef}>
                 {title && <h3 className="dl2-chart-title">{title}</h3>}
                 {description && <p className="dl2-chart-description">{description}</p>}
-                <div className="dl2-chart-empty">No data available.</div>
+                {datasetLoadState(ctx, datasetId) ?? <div className="dl2-chart-empty">No data available.</div>}
             </div>
         );
     }
 
     return (
-        <div className="dl2-stacked-bar-chart dl2-visual-container" style={containerStyle} ref={containerRef}>
+        <div className="dl2-stacked-bar-chart dl2-visual-container" style={containerStyle} ref={containerRef} onContextMenu={onChartContextMenu}>
             {title && <h3 className="dl2-chart-title">{title}</h3>}
             {description && <p className="dl2-chart-description">{description}</p>}
 
             <div style={{ flex: 1, width: "100%", minHeight: 0, position: "relative" }}>
                 <svg
                     className="dl2-chart-svg"
-                    width={chartWidth}
+                    width="100%"
                     height={height}
+                    viewBox={`0 0 ${chartWidth} ${height}`}
                     role="img"
                     aria-label={title ?? "Stacked Bar Chart"}
                     style={{ display: "block", maxWidth: "100%" }}
@@ -425,6 +437,7 @@ export const StackedBarChart: React.FC<StackedBarChartProps> = ({
                     items={legendItems}
                 />
             )}
+            {exportMenu}
         </div>
     );
 };
