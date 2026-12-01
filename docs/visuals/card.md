@@ -22,11 +22,11 @@ Cards do **not** require a `datasetId`. They render without one, but they can st
 | `title` | `string` or template object | — | Optional heading rendered above the body. Also supports templates. |
 | `contentType` | `"text"` \| `"html"` \| `"md"` | `"text"` | How the (already template-rendered) text is displayed: plain text, raw HTML, or markdown converted to HTML. |
 | `id` | `string` | — | Optional unique id. Gives the card a navigation anchor so links can jump to it. See [../links-and-navigation.md](../links-and-navigation.md). |
-| `padding` | `number` | `10` | Inner padding in pixels. |
+| `padding` | `number` | theme card padding (`16px`) | Inner padding in pixels. Unset, the card uses the theme's `--dl2-card-padding` (see [../theming.md](../theming.md)). |
 | `margin` | `number` | `0` | Outer margin in pixels. |
-| `border` | `boolean` | `false` | Draws the standard 1px border when `true`. |
-| `shadow` | `boolean` | `false` | Draws the standard drop shadow when `true`. |
-| `flex` | `number` | `1` | Flex sizing within the parent row. `0` keeps natural size. |
+| `border` | `boolean | string` | `false` | `true` draws the standard 1px border; a string is used as the CSS `border` value. |
+| `shadow` | `boolean | string` | card shadow | Unset, the card has the soft shadow every card has. `true` gives the deeper "raised" shadow; a string is used as the CSS `box-shadow` value, so `"none"` makes the card flat. |
+| `flex` | `number` | `1` | Flex sizing within the parent row. Use `0` for natural size. |
 | `modalId` | `string` | — | Opens the referenced modal from an expand icon on hover. See [../modals.md](../modals.md). |
 
 ## Templates in `title` and `text`
@@ -57,8 +57,10 @@ The built-in markdown converter is intentionally small. Supported:
 - Headings: `# H1`, `## H2`, `### H3` (at line start)
 - Bold: `**text**` or `__text__`
 - Italic: `*text*` or `_text_`
-- Links: `[label](url)` — including in-report hash links like `[details](#orders-table)`
+- Links: `[label](url)` — including in-report hash links like `[details](#orders-table)`. Underscores and asterisks inside the URL are left alone.
 - Line breaks: every newline becomes a `<br>`
+
+Underscore emphasis only applies at word boundaries, so names like `order_id_total` stay literal. An asterisk followed by a space (`2 * 3 * 4`, or a line starting with `* `) is not emphasis either.
 
 Not supported: bullet/numbered lists, code blocks, images, tables, blockquotes. A line starting with `- ` renders as a literal hyphen line (which still reads fine as a simple list, but produces no `<ul>` markup). If you need real lists or richer structure, use `contentType: "html"` and write the HTML yourself.
 

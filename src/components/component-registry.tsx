@@ -15,7 +15,9 @@ import { BoxPlot } from "./visuals/BoxPlot";
 import { Gauge } from "./visuals/Gauge";
 import { TabsVisual } from "./visuals/TabsVisual";
 import { LinkVisual } from "./visuals/LinkVisual";
+import { Calendar } from "./visuals/Calendar";
 import { AppContext } from "./context/AppContext";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { AggregateSpec, FilterExpression } from "../lib/types";
 import { applyFilter } from "../lib/filter-utility";
 import { aggregateDataset } from "../lib/aggregate-utility";
@@ -44,6 +46,7 @@ const componentRegistry: { [key: string]: RegistryEntry } = {
     'tabs': { component: TabsVisual, requiresDataset: false },
     'tabgroup': { component: TabsVisual, requiresDataset: false },
     'link': { component: LinkVisual, requiresDataset: false },
+    'calendar': { component: Calendar, requiresDataset: true },
     // Add other components here as needed
 };
 
@@ -82,6 +85,8 @@ const DataScope: React.FC<{
     const value = useMemo(() => {
         let ds = ctx.datasets[datasetId];
         if (!ds) return ctx;
+        // A remote dataset that has not arrived has no rows to shape yet.
+        if (ctx.datasetStatus?.[datasetId]) return ctx;
         if (filter) ds = applyFilter(ds, filter);
         if (aggregate) ds = aggregateDataset(ds, aggregate);
         return { ...ctx, datasets: { ...ctx.datasets, [datasetId]: ds } };
@@ -90,6 +95,7 @@ const DataScope: React.FC<{
 };
 
 export const Visual = ({ type, ...props }: { type: string; [key: string]: any }) => {
+    const ctx = useContext(AppContext);
     const Component = getComponentByType(type);
     if (!Component) {
         return (
@@ -99,16 +105,25 @@ export const Visual = ({ type, ...props }: { type: string; [key: string]: any })
         );
     }
 
-    const element = <Component {...props} />;
-
     // Per-visual client-side filtering/aggregation of the shared dataset.
-    if (props.datasetId && (props.filter || props.aggregate)) {
-        return (
+    const element = props.datasetId && (props.filter || props.aggregate)
+        ? (
             <DataScope datasetId={props.datasetId} filter={props.filter} aggregate={props.aggregate}>
-                {element}
+                <Component {...props} />
             </DataScope>
-        );
-    }
+        )
+        : <Component {...props} />;
 
-    return element;
+    // A visual that throws while rendering shows an inline message instead of
+    // taking the whole report down. New data for its dataset gives it another try.
+    const label = [type, props.id ? `"${props.id}"` : (props.title ? `"${props.title}"` : '')].filter(Boolean).join(' ');
+    return (
+        <ErrorBoundary
+            label={label}
+            resetKey={props.datasetId ? ctx.datasets[props.datasetId] : undefined}
+            style={{ flex: props.flex ?? 1, margin: props.margin ?? 0 }}
+        >
+            {element}
+        </ErrorBoundary>
+    );
 }

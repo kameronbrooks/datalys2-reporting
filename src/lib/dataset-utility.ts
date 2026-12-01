@@ -125,12 +125,17 @@ export function toRecords(dataset: Dataset | undefined): Record<string, any>[] {
 }
 
 /**
- * Decompresses all datasets in a record if they have compressedData.
- * @param datasets 
- * @param shouldGC If true, deletes the compressedData property and clears the source script tag after decompression.
- * @returns 
+ * Materializes locally-declared datasets: fills missing ids, decompresses
+ * gzip payloads, and parses date columns. Derived datasets are left as
+ * declarations — call resolveDerivedDatasets afterwards.
+ *
+ * Split out from decompressDatasets so remote datasets can be fetched
+ * between the two steps (derivation must wait for its source data).
+ * @param datasets The declared datasets.
+ * @param shouldGC If true, clears the compressed source script tags after decompression.
+ * @returns The same record with local datasets materialized.
  */
-export async function decompressDatasets(datasets: Record<string, Dataset>, shouldGC: boolean = false): Promise<Record<string, Dataset>> {
+export async function materializeLocalDatasets(datasets: Record<string, Dataset>, shouldGC: boolean = false): Promise<Record<string, Dataset>> {
     const decompressedDatasets = { ...datasets };
 
     for (const id in decompressedDatasets) {
@@ -172,7 +177,18 @@ export async function decompressDatasets(datasets: Record<string, Dataset>, shou
         }
     }
 
-    return resolveDerivedDatasets(decompressedDatasets);
+    return decompressedDatasets;
+}
+
+/**
+ * Decompresses all datasets in a record if they have compressedData, then
+ * resolves derived datasets.
+ * @param datasets
+ * @param shouldGC If true, deletes the compressedData property and clears the source script tag after decompression.
+ * @returns
+ */
+export async function decompressDatasets(datasets: Record<string, Dataset>, shouldGC: boolean = false): Promise<Record<string, Dataset>> {
+    return resolveDerivedDatasets(await materializeLocalDatasets(datasets, shouldGC));
 }
 
 /**
@@ -182,15 +198,20 @@ export async function decompressDatasets(datasets: Record<string, Dataset>, shou
  * sources are reported with a console warning and left unresolved (the
  * dataset keeps whatever `data` it declared, defaulting to empty).
  * @param datasets All datasets keyed by id.
+ * @param pendingIds Ids whose data has not arrived yet (remote datasets still
+ * loading, or failed). Datasets deriving from them are skipped silently —
+ * their declarations are left intact so a later pass can resolve them.
  * @returns The same record with derived datasets materialized.
  */
-export function resolveDerivedDatasets(datasets: Record<string, Dataset>): Record<string, Dataset> {
+export function resolveDerivedDatasets(datasets: Record<string, Dataset>, pendingIds?: Set<string>): Record<string, Dataset> {
     const resolved: Record<string, Dataset> = { ...datasets };
     const state: Record<string, 'resolving' | 'done' | 'failed'> = {};
 
     const resolve = (id: string): boolean => {
         const dataset = resolved[id];
         if (!dataset) return false;
+        // Data has not arrived — leave the declaration for a later pass.
+        if (pendingIds?.has(id)) return false;
         if (state[id] === 'done') return true;
         if (state[id] === 'failed') return false;
         if (state[id] === 'resolving') {
@@ -210,7 +231,10 @@ export function resolveDerivedDatasets(datasets: Record<string, Dataset>): Recor
         if ((state[id] as string) === 'failed') return false;
 
         if (!sourceOk) {
-            console.warn(`[datalys2] Derived dataset "${id}": source dataset "${dataset.source}" could not be resolved.`);
+            // A pending source is not an error — its data simply has not arrived yet.
+            if (!pendingIds?.has(dataset.source)) {
+                console.warn(`[datalys2] Derived dataset "${id}": source dataset "${dataset.source}" could not be resolved.`);
+            }
             state[id] = 'failed';
             return false;
         }

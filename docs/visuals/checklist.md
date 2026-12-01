@@ -87,7 +87,7 @@ These behave exactly as on the [Table](table.md) visual — see that page for th
 
 | Property | Default | Notes |
 |----------|---------|-------|
-| `pageSize` | `10` | Rows per page (checklists have no grouping, so it is always rows). |
+| `pageSize` | `10` | Rows per page (checklists have no grouping, so it is always rows). A value that is not a positive number falls back to `10`. |
 | `showSearch` | `true` | Search also matches the derived status label ("overdue", "due soon", ...). |
 | `sortable` | `true` | Click-to-sort, Shift+click multi-sort with priority badges. |
 | `hiddenColumns` | `[]` | Initially hidden; re-showable via the **Columns** menu. |
@@ -106,16 +106,18 @@ Table-only props (`tableStyle`, `groupBy`, `groupAggregates`, `groupsCollapsed`,
 
 ## Built-in user interactions
 
-Sorting, context menus, the Columns menu, search, pagination, and row modals work exactly like the [Table](table.md); checklist-specific behavior:
+Sorting, context menus, the Columns menu, search, pagination, row modals, and their keyboard equivalents ([Keyboard Access](../keyboard.md)) work exactly like the [Table](table.md); checklist-specific behavior:
 
 - **Status filter chips** — one chip per possible status, each showing its count. Clicking a lit chip hides that status; clicking a dark chip shows it again; **All** shows everything. Counts (and the progress bar) are computed over the **search-filtered** data *before* the chip filter, so hiding Complete never zeroes the progress bar. The chip selection persists across reloads (with an `id`).
 - **Progress bar** — completed ÷ searched rows, with a rounded percent label. The toolbar always shows the `X / Y Completed` summary, even with `showProgress: false`.
+- **Column alignment** — the Status column is narrow, with its header centered over the check box. Numeric data columns are right-aligned, header included, by the same rule as the table (see [Column alignment](table.md#column-alignment)); the due-date (`warningColumn`) column is never right-aligned.
+- **Narrow checklists** — the toolbar wraps onto a second line (buttons and the completed count under the search box) instead of being clipped.
 - **Status header** — clicking the **Status** header sorts by urgency (Overdue → Due Soon → Pending → Complete), cycling like any other header, and it participates in Shift+click multi-sorts. Its right-click menu offers **Sort by urgency** and **Sort by urgency (reversed)** instead of ascending/descending. The Status header has no Hide entry.
 - **Default urgency sort** — with no `defaultSort`, rows sort by urgency, then by the due date ascending (most overdue first within Overdue), so the most pressing work is always on page 1.
-- **Search** — matches the visible columns *plus* the derived status label, so typing "overdue" filters to overdue tasks.
-- **Exports** — CSV download and clipboard copy both prepend a derived `Status` column (`Complete` / `Pending` / `Due Soon` / `Overdue`) before the visible columns, and contain the chip-filtered, sorted view across all pages. CSV keeps raw data values; clipboard copy matches the formatted on-screen view. The cell menu's **Copy row** also leads with the status label.
+- **Search** — matches the visible columns *plus* the derived status label, so typing "overdue" filters to overdue tasks. As in the table, empty cells match nothing and a cell also matches on its `columnFormats` text.
+- **Exports** — CSV download and clipboard copy both prepend a derived `Status` column (`Complete` / `Pending` / `Due Soon` / `Overdue`) before the visible columns, and contain the chip-filtered, sorted view across all pages. If one of the visible data columns is itself named `Status`, the derived column is headed `Checklist Status` instead so the two do not collide. CSV keeps raw data values; clipboard copy matches the formatted on-screen view. The cell menu's **Copy row** also leads with the status label.
 - **Row modals** — the built-in detail modal leads with a **Status** row, then the columns (`rowModalColumns` or the visible columns). Custom `rowModalId` modals receive the clicked row via `{{ row.* }}` templates, exactly like tables (see [Modals](../modals.md)); the row passed to the modal contains only real dataset columns.
-- **Reset view** (right-click any header) clears the persisted sort, hidden columns, and chip selection back to the config defaults; the report headbar's report-wide reset does the same for every visual.
+- **Reset view** (right-click any header) clears the persisted sort, hidden columns, and chip selection back to the config defaults; the report headbar's report-wide reset does the same for every visual. After a reset nothing is saved again until the reader changes something.
 
 ## Examples
 

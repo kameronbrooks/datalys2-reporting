@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Datalys2 Reports - Calendar Visual Test</title>
+    <meta name="description" content="Tests for the 'calendar' visual: month/week/day views, date vs start/end mappings, categories, row modals">
+    <meta name="author" content="Brooks, Kameron">
+    <link rel="stylesheet" href="http://localhost:8080/dl2-style.css">
+</head>
+<body>
+    <script id="report-data" type="application/json">
+{
+    "pages": [
+        {
+            "title": "Month View",
+            "description": "Month calendar with start/end mappings, category colors + legend, spanning multi-day bars, '+N more' overflow on Aug 6, and the built-in row detail modal (double-click an event).",
+            "rows": [
+                {
+                    "type": "layout",
+                    "direction": "row",
+                    "children": [
+                        {
+                            "type": "calendar",
+                            "id": "cal-month",
+                            "datasetId": "project-events",
+                            "title": "Project Calendar",
+                            "description": "Double-click an event for details. Right-click for view options.",
+                            "startColumn": "Start",
+                            "endColumn": "End",
+                            "titleColumn": "Title",
+                            "categoryColumn": "Category",
+                            "defaultDate": "2026-08-01",
+                            "rowModal": true,
+                            "rowModalColumns": ["Title", "Start", "End", "Category", "Owner", "Notes"],
+                            "rowModalTitle": "Event details",
+                            "border": true
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "title": "Week & Day Views",
+            "description": "Week view with a restricted hour range (7:00-20:00), overlapping timed events laid out side-by-side, events clipped at the visible hour edges, and a custom row-templated modal.",
+            "rows": [
+                {
+                    "type": "layout",
+                    "direction": "row",
+                    "children": [
+                        {
+                            "type": "calendar",
+                            "id": "cal-week",
+                            "datasetId": "project-events",
+                            "title": "Team Week",
+                            "startColumn": "Start",
+                            "endColumn": "End",
+                            "titleColumn": "Title",
+                            "categoryColumn": "Category",
+                            "defaultView": "week",
+                            "defaultDate": "2026-08-03",
+                            "dayStartHour": 7,
+                            "dayEndHour": 20,
+                            "rowModalId": "event-modal",
+                            "border": true
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "title": "Single Date Column",
+            "description": "Minimal config: one 'date'-dtype column mapped via dateColumn (all-day events), Monday week start, 24-hour times, weekends hidden.",
+            "rows": [
+                {
+                    "type": "layout",
+                    "direction": "row",
+                    "children": [
+                        {
+                            "type": "calendar",
+                            "id": "cal-deadlines",
+                            "datasetId": "deadlines",
+                            "title": "Deadlines",
+                            "dateColumn": "Due",
+                            "titleColumn": "Task",
+                            "categoryColumn": "Area",
+                            "defaultDate": "2026-08-01",
+                            "weekStartsOn": 1,
+                            "timeFormat": "24h",
+                            "showWeekends": false,
+                            "rowModal": true,
+                            "border": true
+                        },
+                        {
+                            "type": "calendar",
+                            "id": "cal-empty",
+                            "datasetId": "project-events",
+                            "title": "Empty Calendar",
+                            "startColumn": "Start",
+                            "endColumn": "End",
+                            "titleColumn": "Title",
+                            "defaultDate": "2026-08-01",
+                            "emptyLabel": "Nothing scheduled.",
+                            "filter": { "column": "Category", "op": "eq", "value": "does-not-exist" },
+                            "border": true
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "modals": [
+        {
+            "elementType": "modal",
+            "id": "event-modal",
+            "title": "Event",
+            "rows": [
+                {
+                    "type": "layout",
+                    "direction": "column",
+                    "children": [
+                        {
+                            "type": "card",
+                            "contentType": "md",
+                            "text": "## {{ row.Title }}\n\n**Category:** {{ row.Category }}\n\n**Owner:** {{ row.Owner }}\n\n**Notes:** {{ row.Notes }}"
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "datasets": {
+        "project-events": {
+            "id": "project-events",
+            "format": "records",
+            "columns": ["Title", "Start", "End", "Category", "Owner", "Notes"],
+            "dtypes": ["str", "datetime", "datetime", "str", "str", "str"],
+            "data": [
+                { "Title": "Release hardening", "Start": "2026-07-29T09:00:00Z", "End": "2026-08-04T18:00:00Z", "Category": "Release", "Owner": "Sam", "Notes": "Spans a month and a week boundary." },
+                { "Title": "QA conference", "Start": "2026-08-10T09:00:00Z", "End": "2026-08-12T17:00:00Z", "Category": "Travel", "Owner": "Alex", "Notes": "Multi-day timed event." },
+                { "Title": "Nightly load test", "Start": "2026-08-06T22:00:00Z", "End": "2026-08-07T06:00:00Z", "Category": "Release", "Owner": "Sam", "Notes": "Overnight span." },
+                { "Title": "Sprint planning", "Start": "2026-08-03T09:00:00Z", "End": "2026-08-03T10:30:00Z", "Category": "Meeting", "Owner": "Kameron", "Notes": "Overlaps the design review." },
+                { "Title": "Design review", "Start": "2026-08-03T09:30:00Z", "End": "2026-08-03T11:00:00Z", "Category": "Meeting", "Owner": "Alex", "Notes": "Overlaps sprint planning." },
+                { "Title": "1:1 with Alex", "Start": "2026-08-03T10:00:00Z", "End": "2026-08-03T10:30:00Z", "Category": "Meeting", "Owner": "Kameron", "Notes": "Three-way overlap cluster." },
+                { "Title": "Standup", "Start": "2026-08-04T09:00:00Z", "End": "2026-08-04T09:15:00Z", "Category": "Meeting", "Owner": "Team", "Notes": "" },
+                { "Title": "Standup", "Start": "2026-08-05T09:00:00Z", "End": "2026-08-05T09:15:00Z", "Category": "Meeting", "Owner": "Team", "Notes": "" },
+                { "Title": "Standup", "Start": "2026-08-06T09:00:00Z", "End": "2026-08-06T09:15:00Z", "Category": "Meeting", "Owner": "Team", "Notes": "" },
+                { "Title": "Standup", "Start": "2026-08-07T09:00:00Z", "End": "2026-08-07T09:15:00Z", "Category": "Meeting", "Owner": "Team", "Notes": "" },
+                { "Title": "Deploy window", "Start": "2026-08-04T14:00:00Z", "End": "2026-08-04T16:00:00Z", "Category": "Release", "Owner": "Sam", "Notes": "" },
+                { "Title": "Customer call", "Start": "2026-08-05T15:00:00Z", "End": "2026-08-05T15:45:00Z", "Category": "Meeting", "Owner": "Kameron", "Notes": "" },
+                { "Title": "Early ops check", "Start": "2026-08-06T05:30:00Z", "End": "2026-08-06T06:15:00Z", "Category": "Release", "Owner": "Sam", "Notes": "Before dayStartHour on the week page — renders as a clipped stub." },
+                { "Title": "Vendor demo", "Start": "2026-08-06T13:00:00Z", "End": "2026-08-06T14:00:00Z", "Category": "Training", "Owner": "Alex", "Notes": "" },
+                { "Title": "Budget sync", "Start": "2026-08-06T13:30:00Z", "End": "2026-08-06T14:30:00Z", "Category": "Meeting", "Owner": "Kameron", "Notes": "Overlaps the vendor demo." },
+                { "Title": "Evening retro", "Start": "2026-08-06T20:30:00Z", "End": "2026-08-06T21:30:00Z", "Category": "Meeting", "Owner": "Team", "Notes": "After dayEndHour on the week page — renders as a clipped stub." },
+                { "Title": "Onboarding workshop", "Start": "2026-08-13T10:00:00Z", "End": "2026-08-13T12:00:00Z", "Category": "Training", "Owner": "Alex", "Notes": "" },
+                { "Title": "Broken row", "Start": "not-a-date", "End": "2026-08-14T10:00:00Z", "Category": "Meeting", "Owner": "Nobody", "Notes": "Invalid start — should be skipped with a console warning." }
+            ]
+        },
+        "deadlines": {
+            "id": "deadlines",
+            "format": "records",
+            "columns": ["Task", "Due", "Area"],
+            "dtypes": ["str", "date", "str"],
+            "data": [
+                { "Task": "Submit budget", "Due": "2026-08-03", "Area": "Finance" },
+                { "Task": "Renew certificates", "Due": "2026-08-05", "Area": "Ops" },
+                { "Task": "Quarterly report", "Due": "2026-08-14", "Area": "Finance" },
+                { "Task": "Security audit sign-off", "Due": "2026-08-14", "Area": "Ops" },
+                { "Task": "Publish roadmap", "Due": "2026-08-21", "Area": "Product" },
+                { "Task": "Team offsite RSVP", "Due": "2026-08-25", "Area": "Product" }
+            ]
+        }
+    }
+}
+    </script>
+    <div id="root"></div>
+    <script src="http://localhost:8080/datalys2-reports.min.js"></script>
+</body>
+</html>

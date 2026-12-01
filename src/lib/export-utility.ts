@@ -47,19 +47,28 @@ export function toTSV(columns: string[], rows: Record<string, any>[]): string {
 }
 
 /**
+ * Triggers a client-side download of a Blob.
+ * @param filename Name the file is saved under (extension included).
+ * @param blob The file contents.
+ */
+export function downloadBlob(filename: string, blob: Blob): void {
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    URL.revokeObjectURL(url);
+}
+
+/**
  * Triggers a client-side download of a CSV file.
  */
 export function downloadCSV(filename: string, csv: string): void {
     // BOM so Excel opens UTF-8 CSVs correctly
     const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = filename.endsWith('.csv') ? filename : `${filename}.csv`;
-    document.body.appendChild(anchor);
-    anchor.click();
-    document.body.removeChild(anchor);
-    URL.revokeObjectURL(url);
+    downloadBlob(filename.endsWith('.csv') ? filename : `${filename}.csv`, blob);
 }
 
 /**

@@ -5,10 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Datalys2 - Area Chart Threshold Tests</title>
     <link rel="stylesheet" href="http://localhost:8080/dl2-style.css">
-    <style>
-        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f0f2f5; margin: 0; padding: 20px; }
-        #root { max-width: 1200px; margin: 0 auto; }
-    </style>
 </head>
 <body>
     <div id="root"></div>
@@ -39,20 +35,13 @@
                                     "failColor": "#e74c3c",
                                     "mode": "above"
                                 }
-                            }
-                        ]
-                    },
-                    {
-                        "title": "Hard Edge Threshold (No Blend)",
-                        "description": "Area chart with threshold at 50 and blendWidth: 0. Should change color instantly at crossing point.",
-                        "direction": "grid",
-                        "children": [
+                            },
                             {
                                 "type": "area",
                                 "datasetId": "thresholdData",
                                 "xColumn": "Time",
                                 "yColumns": ["Value"],
-                                "title": "Threshold at 50 (Hard Edge)",
+                                "title": "Same series, hard edge (blendWidth 0)",
                                 "minY": 0,
                                 "maxY": 100,
                                 "threshold": {
@@ -62,6 +51,222 @@
                                     "mode": "above",
                                     "blendWidth": 0
                                 }
+                            },
+                            {
+                                "type": "area",
+                                "datasetId": "thresholdData",
+                                "xColumn": "Time",
+                                "yColumns": ["Value"],
+                                "title": "Same series, widest blend (blendWidth 50)",
+                                "minY": 0,
+                                "maxY": 100,
+                                "threshold": { "value": 50, "blendWidth": 50 }
+                            }
+                        ]
+                    },
+                    {
+                        "title": "Crossings close together",
+                        "description": "A zigzag crosses the threshold at every step. Blend zones must never overlap or bleed into each other, whatever the blend width.",
+                        "direction": "grid",
+                        "children": [
+                            {
+                                "type": "area",
+                                "datasetId": "zigzag",
+                                "xColumn": "Time",
+                                "yColumns": ["Value"],
+                                "title": "Zigzag, blendWidth 15",
+                                "threshold": { "value": 50, "blendWidth": 15 }
+                            },
+                            {
+                                "type": "area",
+                                "datasetId": "zigzag",
+                                "xColumn": "Time",
+                                "yColumns": ["Value"],
+                                "title": "Zigzag, smooth, default blend",
+                                "smooth": true,
+                                "threshold": { "value": 50 }
+                            },
+                            {
+                                "type": "line",
+                                "datasetId": "zigzag",
+                                "xColumn": "Time",
+                                "yColumns": ["Value"],
+                                "title": "Zigzag as a line, hard edge",
+                                "threshold": { "value": 50, "blendWidth": 0 }
+                            }
+                        ]
+                    },
+                    {
+                        "title": "Smooth curves",
+                        "description": "With smooth on, the color change must sit where the curve itself meets the dashed line, not where the straight chord would.",
+                        "direction": "grid",
+                        "children": [
+                            {
+                                "type": "area",
+                                "datasetId": "plateau",
+                                "xColumn": "Time",
+                                "yColumns": ["Value"],
+                                "title": "Smooth, hard edge",
+                                "smooth": true,
+                                "minY": 0,
+                                "maxY": 100,
+                                "threshold": { "value": 50, "blendWidth": 0 }
+                            },
+                            {
+                                "type": "area",
+                                "datasetId": "plateau",
+                                "xColumn": "Time",
+                                "yColumns": ["Value"],
+                                "title": "Straight, hard edge (same data)",
+                                "minY": 0,
+                                "maxY": 100,
+                                "threshold": { "value": 50, "blendWidth": 0 }
+                            },
+                            {
+                                "type": "line",
+                                "datasetId": "plateau",
+                                "xColumn": "Time",
+                                "yColumns": ["Value"],
+                                "title": "Smooth line, default blend",
+                                "smooth": true,
+                                "minY": 0,
+                                "maxY": 100,
+                                "threshold": { "value": 50 }
+                            }
+                        ]
+                    },
+                    {
+                        "title": "Flat series",
+                        "description": "A constant series must still be drawn: on the threshold (passes), above it, and below it.",
+                        "direction": "grid",
+                        "children": [
+                            {
+                                "type": "line",
+                                "datasetId": "flat",
+                                "xColumn": "Time",
+                                "yColumns": ["On"],
+                                "title": "Flat on the threshold",
+                                "minY": 0,
+                                "maxY": 100,
+                                "threshold": { "value": 50 }
+                            },
+                            {
+                                "type": "area",
+                                "datasetId": "flat",
+                                "xColumn": "Time",
+                                "yColumns": ["Above"],
+                                "title": "Flat above",
+                                "minY": 0,
+                                "maxY": 100,
+                                "threshold": { "value": 50 }
+                            },
+                            {
+                                "type": "area",
+                                "datasetId": "flat",
+                                "xColumn": "Time",
+                                "yColumns": ["Below"],
+                                "title": "Flat below",
+                                "minY": 0,
+                                "maxY": 100,
+                                "threshold": { "value": 50 }
+                            }
+                        ]
+                    },
+                    {
+                        "title": "Edge cases",
+                        "direction": "grid",
+                        "children": [
+                            {
+                                "type": "area",
+                                "datasetId": "touching",
+                                "xColumn": "Time",
+                                "yColumns": ["Value"],
+                                "title": "Points exactly on the threshold",
+                                "description": "T2 touches and stays green; T5 is where it turns red.",
+                                "minY": 0,
+                                "maxY": 100,
+                                "threshold": { "value": 50, "blendWidth": 0 }
+                            },
+                            {
+                                "type": "area",
+                                "datasetId": "gaps",
+                                "xColumn": "Time",
+                                "yColumns": ["Value"],
+                                "title": "Missing values leave gaps",
+                                "description": "T3 and T6 are null; T8 stands alone.",
+                                "minY": 0,
+                                "maxY": 100,
+                                "threshold": { "value": 50 }
+                            },
+                            {
+                                "type": "area",
+                                "datasetId": "single",
+                                "xColumn": "Time",
+                                "yColumns": ["Value"],
+                                "title": "A single point",
+                                "threshold": { "value": 50 }
+                            }
+                        ]
+                    },
+                    {
+                        "title": "Modes and ranges",
+                        "direction": "grid",
+                        "children": [
+                            {
+                                "type": "area",
+                                "datasetId": "thresholdData",
+                                "xColumn": "Time",
+                                "yColumns": ["Value"],
+                                "title": "mode: below (under 50 passes)",
+                                "threshold": { "value": 50, "mode": "below" }
+                            },
+                            {
+                                "type": "area",
+                                "datasetId": "negative",
+                                "xColumn": "Time",
+                                "yColumns": ["Delta"],
+                                "title": "Negative values, threshold -20",
+                                "threshold": { "value": -20 }
+                            },
+                            {
+                                "type": "line",
+                                "datasetId": "thresholdData",
+                                "xColumn": "Time",
+                                "yColumns": ["Value"],
+                                "title": "Target above all data (120)",
+                                "description": "The reference line stays inside the plot.",
+                                "threshold": { "value": 120 }
+                            }
+                        ]
+                    },
+                    {
+                        "title": "Series names and multiple series",
+                        "direction": "grid",
+                        "children": [
+                            {
+                                "type": "line",
+                                "datasetId": "named",
+                                "xColumn": "Time",
+                                "yColumns": ["Sales (USD)"],
+                                "title": "Series named \"Sales (USD)\"",
+                                "threshold": { "value": 50 }
+                            },
+                            {
+                                "type": "line",
+                                "datasetId": "multi",
+                                "xColumn": "Time",
+                                "yColumns": ["North", "South"],
+                                "title": "Two series, markers only",
+                                "threshold": { "value": 50, "applyTo": "markers" }
+                            },
+                            {
+                                "type": "area",
+                                "datasetId": "multi",
+                                "xColumn": "Time",
+                                "yColumns": ["North", "South"],
+                                "title": "Two series, lines only, no markers",
+                                "showMarkers": false,
+                                "threshold": { "value": 50, "applyTo": "lines", "mode": "equals" }
                             }
                         ]
                     }
@@ -80,6 +285,70 @@
                     ["T5", 45],
                     ["T6", 55],
                     ["T7", 90]
+                ]
+            },
+            "zigzag": {
+                "format": "table",
+                "columns": ["Time", "Value"],
+                "data": [
+                    ["T1", 70], ["T2", 30], ["T3", 75], ["T4", 25], ["T5", 65], ["T6", 35],
+                    ["T7", 80], ["T8", 20], ["T9", 60], ["T10", 40], ["T11", 90], ["T12", 10]
+                ]
+            },
+            "plateau": {
+                "format": "table",
+                "columns": ["Time", "Value"],
+                "data": [
+                    ["T1", 95], ["T2", 95], ["T3", 5], ["T4", 5], ["T5", 95], ["T6", 95]
+                ]
+            },
+            "flat": {
+                "format": "table",
+                "columns": ["Time", "On", "Above", "Below"],
+                "data": [
+                    ["T1", 50, 70, 30], ["T2", 50, 70, 30], ["T3", 50, 70, 30], ["T4", 50, 70, 30]
+                ]
+            },
+            "touching": {
+                "format": "table",
+                "columns": ["Time", "Value"],
+                "data": [
+                    ["T1", 70], ["T2", 50], ["T3", 70], ["T4", 60], ["T5", 50], ["T6", 30], ["T7", 20]
+                ]
+            },
+            "gaps": {
+                "format": "table",
+                "columns": ["Time", "Value"],
+                "data": [
+                    ["T1", 80], ["T2", 30], ["T3", null], ["T4", 40], ["T5", 70], ["T6", null], ["T7", null], ["T8", 65], ["T9", null], ["T10", 20], ["T11", 60]
+                ]
+            },
+            "single": {
+                "format": "table",
+                "columns": ["Time", "Value"],
+                "data": [
+                    ["T1", 80]
+                ]
+            },
+            "negative": {
+                "format": "table",
+                "columns": ["Time", "Delta"],
+                "data": [
+                    ["T1", -60], ["T2", -10], ["T3", 20], ["T4", -30], ["T5", -80], ["T6", 5]
+                ]
+            },
+            "named": {
+                "format": "table",
+                "columns": ["Time", "Sales (USD)"],
+                "data": [
+                    ["T1", 30], ["T2", 70], ["T3", 40], ["T4", 80]
+                ]
+            },
+            "multi": {
+                "format": "table",
+                "columns": ["Time", "North", "South"],
+                "data": [
+                    ["T1", 30, 70], ["T2", 50, 50], ["T3", 80, 50], ["T4", 50, 20], ["T5", 50, 60]
                 ]
             }
         }

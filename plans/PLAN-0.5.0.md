@@ -1,4 +1,16 @@
-# Plan — 0.5.0 (draft)
+# Plan — 0.5.0 (SHIPPED)
+
+> **Status:** 0.5.0 shipped with four features (see CHANGELOG): the Calendar
+> visual, **remote datasets** including auto-refresh (§1 below, plus the §2
+> auto-refresh candidate), **chart PNG/SVG export**, and the **print/PDF
+> stylesheet**. **Cross-visual filtering** is the only §2 candidate deferred —
+> it carries forward as the flagship candidate for the next release.
+>
+> Notes on what shipped vs. the design below: JSON *and* CSV both landed in v1;
+> `refreshInterval` was included rather than deferred; and derived datasets
+> resolve synchronously after fetch (no async derivation refactor was needed —
+> `resolveDerivedDatasets` re-runs from the pristine declarations once the data
+> arrives).
 
 Committed headline feature: **remote dataset support**. Everything else below is a
 candidate to round out the release — decide scope when 0.4.1 ships.

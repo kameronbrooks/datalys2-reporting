@@ -1,11 +1,19 @@
-import React, { useMemo, useRef, useState, useEffect, useContext } from "react";
+import React, { useContext, useMemo, useRef, useState } from "react";
+import { scaleLinear, min, max, quantile, ascending } from "d3";
 import { AppContext } from "../context/AppContext";
-import { scaleLinear, scaleBand, min, max, quantile, ascending } from "d3";
-import type { ReportVisual, Dataset, ColorProperty } from "../../lib/types";
-import { findColumnIndex } from "../../lib/dataset-utility";
+import type { ReportVisual, ColorProperty } from "../../lib/types";
 import { resolveColors, getColor } from "../../lib/color-utility";
-import { isDate, printDate } from "../../lib/date-utility";
-import { FloatingTooltip } from "./Tooltip";
+import { categoryLabeller, getCell, resolveColumn, toNumber, ROW_KEY_PREFIX, type CategoryRow } from "../../lib/series-utility";
+import { labelStep, tickFormatter, truncateToWidth, valueDomain } from "../../lib/scale-utility";
+import { datasetLoadState } from "./dataset-load-state";
+import { useChartExport, ChartExportProps } from "./useChartExport";
+import { ChartFrame, useChartWidth } from "./chart/ChartFrame";
+import { BottomAxis, HorizontalGrid, LeftAxis, VerticalGrid } from "./chart/Axes";
+import { leftMarginFor, measureText, resolveMargin, valueTicks, type AxisTick } from "./chart/axis-layout";
+import { categoryValueLayout } from "./chart/cartesian-layout";
+import { buildCategoryScale } from "./chart/category-scale";
+import { ChartTooltip, type ChartTooltipRow } from "./chart/ChartTooltip";
+import { chartTheme } from "./chart/chart-theme";
 
 /**
  * Props for the BoxPlot component.
@@ -13,7 +21,7 @@ import { FloatingTooltip } from "./Tooltip";
  * 1. Pre-calculated: Provide min, q1, median, q3, max columns.
  * 2. Raw Data: Provide a dataColumn and it will calculate the statistics.
  */
-export interface BoxPlotProps extends ReportVisual {
+export interface BoxPlotProps extends ReportVisual, ChartExportProps {
     // Mode 1: Pre-calculated columns
     minColumn?: string | number;
     q1Column?: string | number;
@@ -21,19 +29,19 @@ export interface BoxPlotProps extends ReportVisual {
     q3Column?: string | number;
     maxColumn?: string | number;
     meanColumn?: string | number;
-    
+
     // Mode 2: Raw Data column for calculation
     dataColumn?: string | number;
-    
+
     // Common properties
     /** Column to group data by. */
     categoryColumn?: string | number;
-    
+
     /** Orientation of the box plot. Defaults to 'vertical'. */
     direction?: 'horizontal' | 'vertical';
     /** Whether to show outliers as individual points. Defaults to true. */
     showOutliers?: boolean;
-    
+
     title?: string;
     width?: number;
     height?: number;
@@ -44,8 +52,6 @@ export interface BoxPlotProps extends ReportVisual {
     /** Color or color palette for the boxes. */
     color?: ColorProperty;
 }
-
-const defaultMargin = { top: 20, right: 20, bottom: 50, left: 50 };
 
 /** Internal representation of box plot statistics for a category. */
 interface BoxPlotData {
@@ -59,11 +65,23 @@ interface BoxPlotData {
     outliers: number[];
 }
 
+/** Outliers are documented as red: the theme's red, so it follows light/dark. */
+const OUTLIER_COLOR = "var(--dl2-error, red)";
+
+/**
+ * Labels a category cell. Dates print as YYYY-MM-DD (the documented
+ * behaviour): no time-of-day detection, so rows keep grouping per day.
+ */
+const categoryLabel = categoryLabeller([]);
+
 /**
  * BoxPlot Component
  * Visualizes the distribution of data through quartiles.
  */
 export const BoxPlot: React.FC<BoxPlotProps> = ({
+    enableExport = true,
+    exportFileName,
+    contextMenu = true,
     datasetId,
     minColumn,
     q1Column,
@@ -87,427 +105,298 @@ export const BoxPlot: React.FC<BoxPlotProps> = ({
     xAxisLabel,
     yAxisLabel,
     chartMargin,
-    color = "#69b3a2"
+    color
 }) => {
+    const isVertical = direction === 'vertical';
+
     const containerRef = useRef<HTMLDivElement>(null);
-    const [chartWidth, setChartWidth] = useState(width);
-    const [hoveredItem, setHoveredItem] = useState<BoxPlotData | null>(null);
-    const [tooltipPos, setTooltipPos] = useState<{ x: number, y: number } | null>(null);
-
-    // Handle responsive resizing
-    useEffect(() => {
-        if (!containerRef.current) return;
-
-        const resizeObserver = new ResizeObserver((entries) => {
-            if (!entries || entries.length === 0) return;
-            const { width } = entries[0].contentRect;
-            setChartWidth(width);
-        });
-
-        resizeObserver.observe(containerRef.current);
-
-        return () => resizeObserver.disconnect();
-    }, []);
+    const chartWidth = useChartWidth(containerRef, width);
+    const [hover, setHover] = useState<{ index: number; x: number; y: number } | null>(null);
 
     const ctx = useContext(AppContext) || { datasets: {} };
+    const { onContextMenu, exportMenu } = useChartExport({
+        containerRef,
+        filename: exportFileName || title || datasetId || 'boxplot',
+        enableExport,
+        contextMenu
+    });
     const dataset = ctx.datasets[datasetId];
 
-    const resolvedMargin = useMemo(() => ({
-        top: chartMargin?.top ?? defaultMargin.top,
-        right: chartMargin?.right ?? defaultMargin.right,
-        bottom: chartMargin?.bottom ?? defaultMargin.bottom,
-        left: chartMargin?.left ?? defaultMargin.left
-    }), [chartMargin]);
-
+    // No `color`: every box takes the theme's single-series color (getColor's default).
     const resolvedColors = useMemo(() => resolveColors(color), [color]);
 
-    // Process dataset into BoxPlotData format
-    const processedData: BoxPlotData[] = useMemo(() => {
-        if (!dataset) return [];
+    // One entry per box, in the order they are drawn.
+    const boxes: BoxPlotData[] = useMemo(() => {
+        if (!dataset || !Array.isArray(dataset.data)) return [];
 
-        // Mode 2: Raw Data Calculation
+        // Mode 2: statistics calculated from a raw data column
         if (dataColumn !== undefined) {
-            const dataColIdx = findColumnIndex(dataColumn, dataset);
-            if (dataColIdx === undefined) return [];
+            const dataIdx = resolveColumn(dataset, dataColumn, 'dataColumn');
+            if (dataIdx === undefined) return [];
+            const catIdx = categoryColumn !== undefined ? resolveColumn(dataset, categoryColumn, 'categoryColumn') : undefined;
 
-            const catColIdx = categoryColumn !== undefined ? findColumnIndex(categoryColumn, dataset) : undefined;
-            const dataColName = dataset.columns[dataColIdx];
-            const catColName = catColIdx !== undefined ? dataset.columns[catColIdx] : undefined;
-
-            // Group raw values by category
+            // Group raw values by category, in first-appearance order.
             const groups = new Map<string, number[]>();
+            for (const row of dataset.data) {
+                const value = toNumber(getCell(dataset, row, dataIdx));
+                if (value === null) continue;
+                const category = catIdx !== undefined ? categoryLabel(getCell(dataset, row, catIdx)) : "All";
+                const group = groups.get(category);
+                if (group) group.push(value);
+                else groups.set(category, [value]);
+            }
 
-            dataset.data.forEach(row => {
-                const val = (dataset.format === 'records' || (!Array.isArray(row) && typeof row === 'object')) ? row[dataColName] : row[dataColIdx];
-                const numVal = typeof val === 'number' ? val : parseFloat(val);
-                
-                if (isNaN(numVal)) return;
-
-                let cat: any = "All";
-                if (catColIdx !== undefined) {
-                    const rawCat = (dataset.format === 'records' || (!Array.isArray(row) && typeof row === 'object')) ? row[catColName!] : row[catColIdx];
-                    cat = isDate(rawCat) ? printDate(rawCat, undefined, true) : String(rawCat);
-                }
-
-                if (!groups.has(cat)) groups.set(cat, []);
-                groups.get(cat)!.push(numVal);
-            });
-
-            // Calculate statistics for each group
             const results: BoxPlotData[] = [];
             groups.forEach((values, category) => {
                 values.sort(ascending);
-                const minVal = min(values) || 0;
-                const maxVal = max(values) || 0;
-                const q1 = quantile(values, 0.25) || 0;
-                const median = quantile(values, 0.5) || 0;
-                const q3 = quantile(values, 0.75) || 0;
-                const meanVal = values.reduce((a, b) => a + b, 0) / values.length;
+                const lowest = values[0];
+                const highest = values[values.length - 1];
+                const q1 = quantile(values, 0.25) ?? lowest;
+                const median = quantile(values, 0.5) ?? lowest;
+                const q3 = quantile(values, 0.75) ?? highest;
+                const mean = values.reduce((a, b) => a + b, 0) / values.length;
 
-                let whiskerMin = minVal;
-                let whiskerMax = maxVal;
+                let whiskerMin = lowest;
+                let whiskerMax = highest;
                 let outliers: number[] = [];
 
-                // Outlier detection using IQR method
+                // Outlier detection using the IQR method
                 if (showOutliers) {
                     const iqr = q3 - q1;
                     const lowerFence = q1 - 1.5 * iqr;
                     const upperFence = q3 + 1.5 * iqr;
 
-                    whiskerMin = min(values.filter(d => d >= lowerFence)) || minVal;
-                    whiskerMax = max(values.filter(d => d <= upperFence)) || maxVal;
+                    // A whisker that ends at 0 is a real value, not a missing one.
+                    const insideMin = min(values.filter(d => d >= lowerFence));
+                    const insideMax = max(values.filter(d => d <= upperFence));
+                    whiskerMin = insideMin !== undefined ? insideMin : lowest;
+                    whiskerMax = insideMax !== undefined ? insideMax : highest;
                     outliers = values.filter(d => d < lowerFence || d > upperFence);
                 }
 
-                results.push({
-                    category,
-                    min: whiskerMin,
-                    q1,
-                    median,
-                    q3,
-                    max: whiskerMax,
-                    mean: meanVal,
-                    outliers
-                });
+                results.push({ category, min: whiskerMin, q1, median, q3, max: whiskerMax, mean, outliers });
             });
             return results;
-        } 
-        // Mode 1: Pre-calculated statistics from columns
-        else if (minColumn !== undefined && q1Column !== undefined && medianColumn !== undefined && q3Column !== undefined && maxColumn !== undefined) {
-            const minIdx = findColumnIndex(minColumn, dataset);
-            const q1Idx = findColumnIndex(q1Column, dataset);
-            const medianIdx = findColumnIndex(medianColumn, dataset);
-            const q3Idx = findColumnIndex(q3Column, dataset);
-            const maxIdx = findColumnIndex(maxColumn, dataset);
-            const meanIdx = meanColumn !== undefined ? findColumnIndex(meanColumn, dataset) : undefined;
-            const catIdx = categoryColumn !== undefined ? findColumnIndex(categoryColumn, dataset) : undefined;
+        }
+
+        // Mode 1: pre-calculated statistics, one box per row
+        if (minColumn !== undefined && q1Column !== undefined && medianColumn !== undefined && q3Column !== undefined && maxColumn !== undefined) {
+            const minIdx = resolveColumn(dataset, minColumn, 'minColumn');
+            const q1Idx = resolveColumn(dataset, q1Column, 'q1Column');
+            const medianIdx = resolveColumn(dataset, medianColumn, 'medianColumn');
+            const q3Idx = resolveColumn(dataset, q3Column, 'q3Column');
+            const maxIdx = resolveColumn(dataset, maxColumn, 'maxColumn');
+            const meanIdx = meanColumn !== undefined ? resolveColumn(dataset, meanColumn, 'meanColumn') : undefined;
+            const catIdx = categoryColumn !== undefined ? resolveColumn(dataset, categoryColumn, 'categoryColumn') : undefined;
 
             if (minIdx === undefined || q1Idx === undefined || medianIdx === undefined || q3Idx === undefined || maxIdx === undefined) return [];
 
-            return dataset.data.map((row, i) => {
-                const getValue = (idx: number) => {
-                    const val = (dataset.format === 'records' || (!Array.isArray(row) && typeof row === 'object')) ? row[dataset.columns[idx]] : row[idx];
-                    return typeof val === 'number' ? val : parseFloat(val);
-                };
+            const results: BoxPlotData[] = [];
+            dataset.data.forEach((row, i) => {
+                const stat = (index: number) => toNumber(getCell(dataset, row, index));
+                const minVal = stat(minIdx);
+                const q1 = stat(q1Idx);
+                const median = stat(medianIdx);
+                const q3 = stat(q3Idx);
+                const maxVal = stat(maxIdx);
+                // A box cannot be drawn without all five statistics.
+                if (minVal === null || q1 === null || median === null || q3 === null || maxVal === null) return;
 
-                const catRaw = catIdx !== undefined 
-                    ? ((dataset.format === 'records' || (!Array.isArray(row) && typeof row === 'object')) ? row[dataset.columns[catIdx]] : row[catIdx])
-                    : `Row ${i + 1}`;
-                
-                const category = isDate(catRaw) ? printDate(catRaw, undefined, true) : String(catRaw);
-
-                return {
-                    category,
-                    min: getValue(minIdx),
-                    q1: getValue(q1Idx),
-                    median: getValue(medianIdx),
-                    q3: getValue(q3Idx),
-                    max: getValue(maxIdx),
-                    mean: meanIdx !== undefined ? getValue(meanIdx) : undefined,
-                    outliers: [] // No outliers in pre-calc mode
-                };
+                const mean = meanIdx !== undefined ? stat(meanIdx) : null;
+                results.push({
+                    category: catIdx !== undefined ? categoryLabel(getCell(dataset, row, catIdx)) : `Row ${i + 1}`,
+                    min: minVal,
+                    q1,
+                    median,
+                    q3,
+                    max: maxVal,
+                    mean: mean === null ? undefined : mean,
+                    outliers: [] // No outliers in pre-calculated mode
+                });
             });
+            return results;
         }
 
         return [];
     }, [dataset, dataColumn, categoryColumn, minColumn, q1Column, medianColumn, q3Column, maxColumn, meanColumn, showOutliers]);
 
-    const innerWidth = Math.max(0, chartWidth - resolvedMargin.left - resolvedMargin.right);
-    const innerHeight = Math.max(0, height - resolvedMargin.top - resolvedMargin.bottom);
+    // Keyed by row, so two boxes with the same label each get their own slot.
+    const rows: CategoryRow[] = useMemo(
+        () => boxes.map((box, index) => ({ key: `${ROW_KEY_PREFIX}${index}`, label: box.category, raw: box.category, values: {} })),
+        [boxes]
+    );
 
-    // Define scales based on orientation
-    const { xScale, yScale } = useMemo<{xScale: any, yScale: any}>(() => {
-        if (processedData.length === 0) {
-            return { xScale: null, yScale: null };
+    // Value axis: the extremes including outliers, with 5% padding, rounded to clean ticks.
+    const domain = useMemo(() => {
+        const values = boxes.flatMap(box => [box.min, box.q1, box.median, box.q3, box.max, ...box.outliers]);
+        const lo = min(values) ?? 0;
+        const hi = max(values) ?? 0;
+        const pad = (hi - lo) * 0.05;
+        return valueDomain([lo - pad, hi + pad], { includeZero: false });
+    }, [boxes]);
+
+    const layout = useMemo(() => {
+        const base = resolveMargin(chartMargin);
+        const innerHeight = Math.max(0, height - base.top - base.bottom);
+
+        if (isVertical) {
+            // Values on Y, categories along the bottom: the shared layout.
+            const shared = categoryValueLayout({
+                rows, domain, chartWidth, height, chartMargin, xAxisLabel, yAxisLabel,
+                scale: { type: 'band', padding: 0.4 }
+            });
+            return {
+                plotMargin: shared.margin,
+                innerWidth: shared.innerWidth,
+                innerHeight: shared.innerHeight,
+                valueScale: shared.yScale,
+                valueAxisTicks: shared.yTicks,
+                band: shared.xScale,
+                categoryTicks: shared.xTicks,
+                bottomRotate: shared.xRotate,
+                bottomLabelOffset: shared.xLabelOffset
+            };
         }
 
-        const allValues = processedData.flatMap(d => [d.min, d.max, ...d.outliers]);
-        const minValue = min(allValues) || 0;
-        const maxValue = max(allValues) || 0;
-        // Add some padding to the value domain for better visualization
-        const valuePadding = (maxValue - minValue) * 0.05;
-        const valueDomain = [minValue - valuePadding, maxValue + valuePadding];
-
-        const categories = processedData.map(d => d.category);
-
-        if (direction === 'vertical') {
-            const x = scaleBand()
-                .domain(categories)
-                .range([0, innerWidth])
-                .padding(0.4);
-            
-            const y = scaleLinear()
-                .domain(valueDomain)
-                .range([innerHeight, 0]);
-            
-            return { xScale: x, yScale: y };
-        } else {
-            const x = scaleLinear()
-                .domain(valueDomain)
-                .range([0, innerWidth]);
-            
-            const y = scaleBand()
-                .domain(categories)
-                .range([0, innerHeight])
-                .padding(0.4);
-
-            return { xScale: x, yScale: y };
+        // Categories on Y: the left margin grows to fit the category labels,
+        // which are shortened when they would take too much of the chart.
+        const band = buildCategoryScale(rows, innerHeight, { type: 'band', padding: 0.4 });
+        const titleRoom = yAxisLabel ? chartTheme.axisLabelFontSize + 10 : 0;
+        const labelRoom = chartMargin?.left !== undefined
+            ? Math.max(16, chartMargin.left - chartTheme.tickLength - 10 - titleRoom)
+            : Math.max(40, Math.min(chartTheme.maxCategoryLabelWidth, chartWidth * 0.35));
+        const every = labelStep(band.step, chartTheme.tickFontSize, 2);
+        const categoryTicks: AxisTick[] = [];
+        for (let index = 0; index < rows.length; index += every) {
+            const full = rows[index].label;
+            const label = truncateToWidth(full, labelRoom, measureText);
+            categoryTicks.push({ position: band.center(index), label, title: label === full ? undefined : full });
         }
-    }, [processedData, innerWidth, innerHeight, direction]);
+        const plotMargin = resolveMargin(chartMargin, leftMarginFor(categoryTicks, !!yAxisLabel));
+        const innerWidth = Math.max(0, chartWidth - plotMargin.left - plotMargin.right);
+        const valueScale = scaleLinear().domain(domain).range([0, innerWidth]);
+        // Fewer ticks on a narrow chart so their labels do not touch.
+        const tickCount = Math.max(2, Math.min(chartTheme.tickCount, Math.floor(innerWidth / 60)));
+        const valueAxisTicks = valueTicks(valueScale, tickFormatter(domain, tickCount), tickCount);
+        return { plotMargin, innerWidth, innerHeight, valueScale, valueAxisTicks, band, categoryTicks, bottomRotate: false, bottomLabelOffset: 40 };
+    }, [isVertical, chartMargin, height, chartWidth, domain, rows, xAxisLabel, yAxisLabel]);
 
-    const containerStyle: React.CSSProperties = {
-        padding: padding ?? 10,
-        margin: margin ?? 0,
-        border: border ? "1px solid var(--dl2-border-main)" : undefined,
-        boxShadow: shadow ? "2px 2px 5px var(--dl2-shadow)" : undefined,
-        minHeight: "300px",
-        display: "flex",
-        flexDirection: "column",
-        flex: flex ?? 1,
-        width: '100%',
-        minWidth: 0,
-        position: 'relative',
-        overflow: 'hidden'
+    const { plotMargin, innerWidth, innerHeight, valueScale, valueAxisTicks, band, categoryTicks, bottomRotate, bottomLabelOffset } = layout;
+    const hasData = !!dataset && boxes.length > 0;
+    const hovered = hover ? boxes[hover.index] : undefined;
+
+    const tooltipRows = (box: BoxPlotData): ChartTooltipRow[] => {
+        const result: ChartTooltipRow[] = [
+            { label: "Max", value: box.max.toFixed(2) },
+            { label: "Q3", value: box.q3.toFixed(2) },
+            { label: "Median", value: box.median.toFixed(2) },
+            { label: "Q1", value: box.q1.toFixed(2) },
+            { label: "Min", value: box.min.toFixed(2) }
+        ];
+        if (box.mean !== undefined) result.push({ label: "Mean", value: box.mean.toFixed(2) });
+        if (box.outliers.length > 0) result.push({ label: "Outliers", value: String(box.outliers.length) });
+        return result;
     };
 
-    if (!dataset || processedData.length === 0 || !xScale || !yScale) {
-        return (
-            <div className="dl2-box-plot dl2-visual-container" style={containerStyle} ref={containerRef}>
-                {title && <h3 className="dl2-chart-title">{title}</h3>}
-                {description && <p className="dl2-chart-description">{description}</p>}
-                <div className="dl2-chart-empty">No data available or invalid configuration.</div>
-            </div>
-        );
-    }
-
     return (
-        <div 
-            className="dl2-box-plot dl2-visual-container"
-            ref={containerRef}
-            style={containerStyle}
+        <ChartFrame
+            className="dl2-box-plot"
+            title={title}
+            description={description}
+            containerRef={containerRef}
+            onContextMenu={onContextMenu}
+            padding={padding}
+            margin={margin}
+            border={border}
+            shadow={shadow}
+            flex={flex}
+            emptyState={hasData ? undefined : (datasetLoadState(ctx, datasetId) ?? <div className="dl2-chart-empty">No data available or invalid configuration.</div>)}
+            footer={exportMenu}
         >
-            {title && <h3 className="dl2-chart-title">{title}</h3>}
-            {description && <p className="dl2-chart-description">{description}</p>}
-            
-            <svg 
-                className="dl2-chart-svg" 
-                width="100%" 
-                height={height} 
+            <svg
+                className="dl2-chart-svg"
+                width="100%"
+                height={height}
                 viewBox={`0 0 ${chartWidth} ${height}`}
+                role="img"
+                aria-label={title ?? "Box Plot"}
                 style={{ display: "block", maxWidth: "100%" }}
             >
-                <g transform={`translate(${resolvedMargin.left},${resolvedMargin.top})`}>
-                    {/* Render Axes */}
-                    {direction === 'vertical' ? (
-                        <>
-                            {/* Y Axis (Values) */}
-                            <line x1={0} y1={0} x2={0} y2={innerHeight} stroke="var(--dl2-text-main)" />
-                            {yScale.ticks && yScale.ticks(5).map((tick: any, i: number) => (
-                                <g key={i} transform={`translate(0,${yScale(tick)})`}>
-                                    <line x1={-5} y1={0} x2={0} y2={0} stroke="var(--dl2-text-main)" />
-                                    <text x={-10} y={5} textAnchor="end" fontSize={10} fill="var(--dl2-text-main)">{tick}</text>
-                                </g>
-                            ))}
-                            {yAxisLabel && (
-                                <text 
-                                    transform={`rotate(-90)`} 
-                                    x={-innerHeight / 2} 
-                                    y={-35} 
-                                    textAnchor="middle" 
-                                    fontSize={12}
-                                    fill="var(--dl2-text-main)"
-                                >
-                                    {yAxisLabel}
-                                </text>
-                            )}
+                <g transform={`translate(${plotMargin.left}, ${plotMargin.top})`}>
+                    {isVertical
+                        ? <HorizontalGrid positions={valueAxisTicks.map(tick => tick.position)} width={innerWidth} />
+                        : <VerticalGrid positions={valueAxisTicks.map(tick => tick.position)} height={innerHeight} />}
 
-                            {/* X Axis (Categories) */}
-                            <line x1={0} y1={innerHeight} x2={innerWidth} y2={innerHeight} stroke="var(--dl2-text-main)" />
-                            {processedData.map((d, i) => (
-                                <g key={i} transform={`translate(${xScale(d.category)! + xScale.bandwidth() / 2},${innerHeight})`}>
-                                    <line x1={0} y1={0} x2={0} y2={5} stroke="var(--dl2-text-main)" />
-                                    <text x={0} y={20} textAnchor="middle" fontSize={10} fill="var(--dl2-text-main)">{d.category}</text>
-                                </g>
-                            ))}
-                            {xAxisLabel && (
-                                <text 
-                                    x={innerWidth / 2} 
-                                    y={innerHeight + 40} 
-                                    textAnchor="middle" 
-                                    fontSize={12}
-                                    fill="var(--dl2-text-main)"
-                                >
-                                    {xAxisLabel}
-                                </text>
-                            )}
-                        </>
-                    ) : (
-                        <>
-                            {/* X Axis (Values) */}
-                            <line x1={0} y1={innerHeight} x2={innerWidth} y2={innerHeight} stroke="var(--dl2-text-main)" />
-                            {xScale.ticks && xScale.ticks(5).map((tick: any, i: number) => (
-                                <g key={i} transform={`translate(${xScale(tick)},${innerHeight})`}>
-                                    <line x1={0} y1={0} x2={0} y2={5} stroke="var(--dl2-text-main)" />
-                                    <text x={0} y={20} textAnchor="middle" fontSize={10} fill="var(--dl2-text-main)">{tick}</text>
-                                </g>
-                            ))}
-                            {xAxisLabel && (
-                                <text 
-                                    x={innerWidth / 2} 
-                                    y={innerHeight + 40} 
-                                    textAnchor="middle" 
-                                    fontSize={12}
-                                    fill="var(--dl2-text-main)"
-                                >
-                                    {xAxisLabel}
-                                </text>
-                            )}
+                    <BottomAxis y={innerHeight} width={innerWidth} ticks={isVertical ? categoryTicks : valueAxisTicks} label={xAxisLabel} rotate={bottomRotate} labelOffset={bottomLabelOffset} />
+                    <LeftAxis height={innerHeight} ticks={isVertical ? valueAxisTicks : categoryTicks} label={yAxisLabel} marginLeft={plotMargin.left} />
 
-                            {/* Y Axis (Categories) */}
-                            <line x1={0} y1={0} x2={0} y2={innerHeight} stroke="var(--dl2-text-main)" />
-                            {processedData.map((d, i) => (
-                                <g key={i} transform={`translate(0,${yScale(d.category)! + yScale.bandwidth() / 2})`}>
-                                    <line x1={-5} y1={0} x2={0} y2={0} stroke="var(--dl2-text-main)" />
-                                    <text x={-10} y={5} textAnchor="end" fontSize={10} fill="var(--dl2-text-main)">{d.category}</text>
-                                </g>
-                            ))}
-                            {yAxisLabel && (
-                                <text 
-                                    transform={`rotate(-90)`} 
-                                    x={-innerHeight / 2} 
-                                    y={-resolvedMargin.left + 15} 
-                                    textAnchor="middle" 
-                                    fontSize={12}
-                                    fill="var(--dl2-text-main)"
-                                >
-                                    {yAxisLabel}
-                                </text>
-                            )}
-                        </>
-                    )}
-
-                    {/* Render Boxes and Whiskers */}
-                    {processedData.map((d, i) => {
-                        const bandWidth = direction === 'vertical' ? xScale.bandwidth() : yScale.bandwidth();
-                        const center = direction === 'vertical' 
-                            ? xScale(d.category)! + bandWidth / 2 
-                            : yScale(d.category)! + bandWidth / 2;
-                        
-                        const q1Pos = direction === 'vertical' ? yScale(d.q1) : xScale(d.q1);
-                        const q3Pos = direction === 'vertical' ? yScale(d.q3) : xScale(d.q3);
-                        const minPos = direction === 'vertical' ? yScale(d.min) : xScale(d.min);
-                        const maxPos = direction === 'vertical' ? yScale(d.max) : xScale(d.max);
-                        const medianPos = direction === 'vertical' ? yScale(d.median) : xScale(d.median);
-                        
-                        const boxStart = direction === 'vertical' ? q3Pos : q1Pos;
+                    {/* Boxes and whiskers */}
+                    {boxes.map((box, index) => {
+                        const bandWidth = band.bandwidth;
+                        const center = band.center(index);
+                        const q1Pos = valueScale(box.q1);
+                        const q3Pos = valueScale(box.q3);
+                        const minPos = valueScale(box.min);
+                        const maxPos = valueScale(box.max);
+                        const medianPos = valueScale(box.median);
+                        const boxStart = Math.min(q1Pos, q3Pos);
                         const boxSize = Math.abs(q3Pos - q1Pos);
-                        const isHovered = hoveredItem === d;
+                        // Hover deepens the box fill; the ink lines keep their weight.
+                        const isHovered = hover?.index === index;
+                        const lineWidth = 1;
+
+                        // A line across the category band at one value, or along it between two values.
+                        const across = (position: number, halfLength: number) => isVertical
+                            ? { x1: center - halfLength, x2: center + halfLength, y1: position, y2: position }
+                            : { x1: position, x2: position, y1: center - halfLength, y2: center + halfLength };
+                        const along = (from: number, to: number) => isVertical
+                            ? { x1: center, x2: center, y1: from, y2: to }
+                            : { x1: from, x2: to, y1: center, y2: center };
 
                         return (
-                            <g 
-                                key={i} 
-                                onMouseEnter={(e) => {
-                                    setHoveredItem(d);
-                                    setTooltipPos({ x: e.clientX, y: e.clientY });
-                                }}
-                                onMouseMove={(e) => {
-                                    setTooltipPos({ x: e.clientX, y: e.clientY });
-                                }}
-                                onMouseLeave={() => {
-                                    setHoveredItem(null);
-                                    setTooltipPos(null);
-                                }}
+                            <g
+                                key={index}
+                                className="dl2-box"
+                                onMouseEnter={(event) => setHover({ index, x: event.clientX, y: event.clientY })}
+                                onMouseMove={(event) => setHover({ index, x: event.clientX, y: event.clientY })}
+                                onMouseLeave={() => setHover(null)}
                                 style={{ cursor: 'pointer' }}
                             >
-                                {/* Whisker Line */}
-                                <line 
-                                    x1={direction === 'vertical' ? center : minPos} 
-                                    y1={direction === 'vertical' ? minPos : center} 
-                                    x2={direction === 'vertical' ? center : maxPos} 
-                                    y2={direction === 'vertical' ? maxPos : center} 
-                                    stroke="var(--dl2-text-main)" 
-                                    strokeWidth={isHovered ? 2 : 1}
-                                    style={{ transition: 'stroke-width 0.2s' }}
-                                />
-                                {/* Whisker Caps */}
-                                <line 
-                                    x1={direction === 'vertical' ? center - bandWidth/4 : minPos} 
-                                    y1={direction === 'vertical' ? minPos : center - bandWidth/4} 
-                                    x2={direction === 'vertical' ? center + bandWidth/4 : minPos} 
-                                    y2={direction === 'vertical' ? minPos : center + bandWidth/4} 
-                                    stroke="var(--dl2-text-main)" 
-                                    strokeWidth={isHovered ? 2 : 1}
-                                    style={{ transition: 'stroke-width 0.2s' }}
-                                />
-                                <line 
-                                    x1={direction === 'vertical' ? center - bandWidth/4 : maxPos} 
-                                    y1={direction === 'vertical' ? maxPos : center - bandWidth/4} 
-                                    x2={direction === 'vertical' ? center + bandWidth/4 : maxPos} 
-                                    y2={direction === 'vertical' ? maxPos : center + bandWidth/4} 
-                                    stroke="var(--dl2-text-main)" 
-                                    strokeWidth={isHovered ? 2 : 1}
-                                    style={{ transition: 'stroke-width 0.2s' }}
-                                />
+                                {/* Whisker line and caps */}
+                                <line {...along(minPos, maxPos)} stroke={chartTheme.inkColor} strokeWidth={lineWidth} />
+                                <line {...across(minPos, bandWidth / 4)} stroke={chartTheme.inkColor} strokeWidth={lineWidth} />
+                                <line {...across(maxPos, bandWidth / 4)} stroke={chartTheme.inkColor} strokeWidth={lineWidth} />
 
-                                {/* Main Box */}
+                                {/* Main box, Q1 to Q3 */}
                                 <rect
-                                    x={direction === 'vertical' ? center - bandWidth/2 : boxStart}
-                                    y={direction === 'vertical' ? boxStart : center - bandWidth/2}
-                                    width={direction === 'vertical' ? bandWidth : boxSize}
-                                    height={direction === 'vertical' ? boxSize : bandWidth}
-                                    fill={getColor(resolvedColors, i)}
+                                    x={isVertical ? center - bandWidth / 2 : boxStart}
+                                    y={isVertical ? boxStart : center - bandWidth / 2}
+                                    width={isVertical ? bandWidth : boxSize}
+                                    height={isVertical ? boxSize : bandWidth}
+                                    fill={getColor(resolvedColors, index)}
                                     fillOpacity={isHovered ? 0.9 : 0.7}
-                                    stroke="var(--dl2-text-main)"
-                                    strokeWidth={isHovered ? 2 : 1}
-                                    style={{ transition: 'all 0.2s' }}
+                                    stroke={chartTheme.inkColor}
+                                    strokeWidth={lineWidth}
+                                    style={{ transition: 'fill-opacity 0.2s' }}
                                 />
 
-                                {/* Median Line */}
-                                <line 
-                                    x1={direction === 'vertical' ? center - bandWidth/2 : medianPos} 
-                                    y1={direction === 'vertical' ? medianPos : center - bandWidth/2} 
-                                    x2={direction === 'vertical' ? center + bandWidth/2 : medianPos} 
-                                    y2={direction === 'vertical' ? medianPos : center + bandWidth/2} 
-                                    stroke="var(--dl2-text-main)" 
-                                    strokeWidth={isHovered ? 3 : 2}
-                                    style={{ transition: 'stroke-width 0.2s' }}
-                                />
+                                {/* Median line */}
+                                <line {...across(medianPos, bandWidth / 2)} stroke={chartTheme.inkColor} strokeWidth={2} />
 
                                 {/* Outliers (rendered as rhombuses) */}
-                                {d.outliers.map((outlier, oi) => {
-                                    const outPos = direction === 'vertical' ? yScale(outlier) : xScale(outlier);
-                                    const r = isHovered ? 6 : 4; // radius of rhombus
-                                    const cx = direction === 'vertical' ? center : outPos;
-                                    const cy = direction === 'vertical' ? outPos : center;
-                                    const points = `${cx},${cy-r} ${cx+r},${cy} ${cx},${cy+r} ${cx-r},${cy}`;
-                                    
+                                {box.outliers.map((outlier, outlierIndex) => {
+                                    const position = valueScale(outlier);
+                                    const r = isHovered ? chartTheme.markerHoverRadius : chartTheme.markerRadius;
+                                    const cx = isVertical ? center : position;
+                                    const cy = isVertical ? position : center;
                                     return (
-                                        <polygon 
-                                            key={`outlier-${oi}`} 
-                                            points={points} 
-                                            fill={isHovered ? "red" : "none"} 
-                                            stroke="red" 
-                                            strokeWidth={1} 
+                                        <polygon
+                                            key={outlierIndex}
+                                            className="dl2-box-outlier"
+                                            points={`${cx},${cy - r} ${cx + r},${cy} ${cx},${cy + r} ${cx - r},${cy}`}
+                                            fill={isHovered ? OUTLIER_COLOR : "none"}
+                                            stroke={OUTLIER_COLOR}
+                                            strokeWidth={1}
                                             style={{ transition: 'all 0.2s' }}
                                         />
                                     );
@@ -518,25 +407,9 @@ export const BoxPlot: React.FC<BoxPlotProps> = ({
                 </g>
             </svg>
 
-            {/* Floating Tooltip */}
-            {hoveredItem && tooltipPos && (
-                <FloatingTooltip
-                    left={tooltipPos.x}
-                    top={tooltipPos.y}
-                    content={
-                        <>
-                            <strong>{hoveredItem.category}</strong><br/>
-                            Max: {hoveredItem.max.toFixed(2)}<br/>
-                            Q3: {hoveredItem.q3.toFixed(2)}<br/>
-                            Median: {hoveredItem.median.toFixed(2)}<br/>
-                            Q1: {hoveredItem.q1.toFixed(2)}<br/>
-                            Min: {hoveredItem.min.toFixed(2)}<br/>
-                            {hoveredItem.mean !== undefined && <>Mean: {hoveredItem.mean.toFixed(2)}<br/></>}
-                            {hoveredItem.outliers.length > 0 && <>Outliers: {hoveredItem.outliers.length}</>}
-                        </>
-                    }
-                />
+            {hover && hovered && (
+                <ChartTooltip x={hover.x} y={hover.y} title={hovered.category} rows={tooltipRows(hovered)} />
             )}
-        </div>
+        </ChartFrame>
     );
 };

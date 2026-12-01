@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Datalys2 Reports - Remote Datasets Test</title>
+    <meta name="description" content="Tests for remote datasets: JSON, extract paths, CSV, fetch errors, derived-from-remote, and auto-refresh">
+    <meta name="author" content="Brooks, Kameron">
+    <link rel="stylesheet" href="http://localhost:8080/dl2-style.css">
+</head>
+<body>
+    <script id="report-data" type="application/json">
+{
+    "pages": [
+        {
+            "title": "Remote Sources",
+            "description": "Every visual here is bound to a dataset fetched from a URL at load time. Visuals show a loading placeholder until the data arrives.",
+            "rows": [
+                {
+                    "type": "layout",
+                    "direction": "row",
+                    "title": "JSON (full dataset shape)",
+                    "children": [
+                        {
+                            "type": "clusteredBar",
+                            "id": "remote-bar",
+                            "datasetId": "remote-basic",
+                            "xColumn": "Month",
+                            "yColumns": "Sales",
+                            "title": "Monthly Sales (remote JSON)",
+                            "description": "sample-remote.json — columns/dtypes/format come from the response.",
+                            "border": true
+                        },
+                        {
+                            "type": "table",
+                            "id": "remote-table",
+                            "datasetId": "remote-basic",
+                            "title": "Raw rows",
+                            "pageSize": 6,
+                            "border": true
+                        }
+                    ]
+                },
+                {
+                    "type": "layout",
+                    "direction": "row",
+                    "title": "Extract path + CSV",
+                    "children": [
+                        {
+                            "type": "pie",
+                            "id": "remote-extract-pie",
+                            "datasetId": "remote-extract",
+                            "labelColumn": "Category",
+                            "valueColumn": "Units",
+                            "title": "Units by Category",
+                            "description": "sample-remote-nested.json via \"extract\": \"result.rows\".",
+                            "border": true
+                        },
+                        {
+                            "type": "checklist",
+                            "id": "remote-csv-list",
+                            "datasetId": "remote-csv",
+                            "statusColumn": "Done",
+                            "warningColumn": "Due",
+                            "title": "Tasks (remote CSV)",
+                            "description": "sample-remote.csv parsed with responseType: csv; Due is a date dtype.",
+                            "border": true
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "title": "Derived, Errors & Refresh",
+            "description": "A dataset derived from a remote source, a URL that 404s, and a dataset that re-fetches every 10 seconds.",
+            "rows": [
+                {
+                    "type": "layout",
+                    "direction": "row",
+                    "title": "Derived from a remote dataset",
+                    "children": [
+                        {
+                            "type": "table",
+                            "id": "derived-table",
+                            "datasetId": "derived-from-remote",
+                            "title": "Total sales by region (aggregated after fetch)",
+                            "border": true
+                        },
+                        {
+                            "type": "kpi",
+                            "id": "derived-kpi",
+                            "datasetId": "derived-from-remote",
+                            "valueColumn": "total_sales",
+                            "rowIndex": 0,
+                            "title": "Top region total",
+                            "border": true
+                        }
+                    ]
+                },
+                {
+                    "type": "layout",
+                    "direction": "row",
+                    "title": "Failure and auto-refresh",
+                    "children": [
+                        {
+                            "type": "line",
+                            "id": "broken-chart",
+                            "datasetId": "remote-404",
+                            "xColumn": "Month",
+                            "yColumns": "Sales",
+                            "title": "Missing endpoint",
+                            "description": "Points at a URL that does not exist — shows the inline error state.",
+                            "border": true
+                        },
+                        {
+                            "type": "area",
+                            "id": "refresh-chart",
+                            "datasetId": "remote-refresh",
+                            "xColumn": "Month",
+                            "yColumns": "Sales",
+                            "title": "Auto-refreshing (every 10s)",
+                            "description": "refreshInterval: 10 — data swaps in place with no flicker.",
+                            "border": true
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "datasets": {
+        "remote-basic": {
+            "url": "http://localhost:8080/sample-remote.json"
+        },
+        "remote-extract": {
+            "url": "http://localhost:8080/sample-remote-nested.json",
+            "extract": "result.rows"
+        },
+        "remote-csv": {
+            "url": "http://localhost:8080/sample-remote.csv",
+            "responseType": "csv",
+            "columns": ["Task", "Due", "Owner", "Done"],
+            "dtypes": ["str", "date", "str", "bool"]
+        },
+        "remote-404": {
+            "url": "http://localhost:8080/does-not-exist.json"
+        },
+        "remote-refresh": {
+            "url": "http://localhost:8080/sample-remote.json",
+            "refreshInterval": 10
+        },
+        "derived-from-remote": {
+            "source": "remote-basic",
+            "aggregate": {
+                "groupBy": ["Region"],
+                "aggregates": [
+                    { "column": "Sales", "fn": "sum", "as": "total_sales" },
+                    { "column": "Sales", "fn": "avg", "as": "avg_sales" }
+                ]
+            }
+        }
+    }
+}
+    </script>
+    <div id="root"></div>
+    <script src="http://localhost:8080/datalys2-reports.min.js"></script>
+</body>
+</html>

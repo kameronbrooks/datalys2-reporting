@@ -35,7 +35,8 @@ export const LabelVisualElement: React.FC<LabelVisualElementProps> = ({
     axis = "y",
     offset = 6,
 }) => {
-    const fill = element.color ?? "currentColor";
+    // A configured `color` is the label's own text color (documented); the default is the text color.
+    const fill = element.color ?? "var(--dl2-text-main)";
     const fontSize = element.fontSize ?? 12;
     const fontWeight = element.fontWeight ?? "normal";
 

@@ -69,7 +69,7 @@ Runtime warnings (unknown filter op during evaluation, failed navigation, modal 
 | Check | Warning |
 |-------|---------|
 | `source` id does not exist | `Dataset "<id>": source dataset "<source>" not found.` |
-| Derived `filter` / `aggregate` problems | Same filter/aggregate checks as below, validated against the **source** dataset's columns. |
+| Derived `filter` / `aggregate` problems | Same filter/aggregate checks as below, validated against the **source** dataset's columns and reported under a `dataset "<id>".filter` / `dataset "<id>".aggregate` path. Column checks are skipped when the source is a remote dataset that failed to load. |
 
 Separately, at resolution time (not part of the opt-out): circular `source` chains warn `Derived dataset "<id>" is part of a circular "source" chain — left unresolved.`, and unresolvable sources warn `Derived dataset "<id>": source dataset "<source>" could not be resolved.`
 
@@ -115,7 +115,7 @@ Skipped when the visual declares an `aggregate` (the effective columns are the a
 
 | Check | Warning |
 |-------|---------|
-| Single-column props not in the dataset: `xColumn`, `yColumn`, `valueColumn`, `labelColumn`, `categoryColumn`, `groupBy`, `statusColumn`, `warningColumn` | `...: <prop> "<col>" is not a column of dataset "<id>" (columns: ...).` |
+| Single-column props not in the dataset: `xColumn`, `yColumn`, `valueColumn`, `labelColumn`, `categoryColumn`, `groupBy`, `statusColumn`, `warningColumn`, `dateColumn`, `startColumn`, `endColumn`, `titleColumn` | `...: <prop> "<col>" is not a column of dataset "<id>" (columns: ...).` |
 | Column-list props with a bad entry: `yColumns`, `columns`, `hiddenColumns`, `rowModalColumns` | `...: <prop> entry "<col>" is not a column of dataset "<id>".` |
 
 ### Modals and links
@@ -128,6 +128,8 @@ Skipped when the visual declares an `aggregate` (the effective columns are the a
 | Modal `rows` contents | Validated with all of the element checks above, under a `modals[N] ("Title")` path. |
 
 ### Column formats (`columnFormats`)
+
+On a visual with an `aggregate`, `columnFormats` keys and `conditionalFormats` columns are checked against the columns the visual actually shows — the `groupBy` columns plus each aggregate's output name (`as`, or `<fn>_<column>`) — not against the base dataset. A table's `groupAggregates` output names are also accepted as `columnFormats` keys.
 
 | Check | Warning |
 |-------|---------|
@@ -148,6 +150,34 @@ Skipped when the visual declares an `aggregate` (the effective columns are the a
 | Unknown `style` preset | `...conditionalFormats[N]: unknown style preset "<s>". Valid presets: success, warning, error, info, muted.` |
 | Cell-target rule with a compound `when` and no `columns` | `...conditionalFormats[N]: cell-target rule with a compound "when" needs an explicit "columns" array.` |
 | `columns` entry not a dataset column | `...conditionalFormats[N]: columns entry "<col>" is not a column of dataset "<id>".` |
+
+### Remote datasets
+
+| Check | Warning |
+|-------|---------|
+| Empty or non-string `url` | `Dataset "<id>": url must be a non-empty string.` |
+| Both `url` and `source` | `Dataset "<id>": declares both "url" and "source" — a dataset is either fetched or derived, not both. The url is used.` |
+| Unknown `responseType` | `Dataset "<id>": unknown responseType "<t>" (expected "json" or "csv"). Defaulting to json.` |
+| `extract` with a CSV response | `Dataset "<id>": "extract" only applies to JSON responses — ignored for csv.` |
+| Invalid `refreshInterval` | `Dataset "<id>": refreshInterval must be a positive number of seconds (or 0 to fetch once).` |
+| Malformed `headers` | `Dataset "<id>": headers must be an object of string values, e.g. { "Authorization": "Bearer ..." }.` |
+| Remote-only props without a `url` | `Dataset "<id>": extract, responseType have no effect without a "url".` |
+
+> When a report contains any remote dataset, config validation runs **once, after the fetches settle** — so column-name checks are made against the real response rather than an empty placeholder. A dataset whose fetch failed has no known columns, and column checks against it are skipped rather than reporting every column as missing.
+
+### Calendar
+
+| Check | Warning |
+|-------|---------|
+| Neither `dateColumn` nor `startColumn` | `...: calendar needs a "dateColumn" (single date) or a "startColumn" (with optional "endColumn").` |
+| Both `dateColumn` and `startColumn` set | `...: calendar has both "dateColumn" and "startColumn" — "dateColumn" wins and "startColumn"/"endColumn" are ignored.` |
+| `endColumn` without `startColumn` | `...: calendar "endColumn" has no effect without "startColumn".` |
+| Mapped date column has a non-date dtype | `...: <prop> "<col>" has dtype "<dtype>" — values will be parsed as dates at runtime; declare the column as "date" or "datetime" for reliable behavior.` |
+| Unknown `defaultView` | `...: unknown defaultView "<v>" (expected "month", "week", or "day") — falling back to "month".` |
+| Unparseable `defaultDate` | `...: defaultDate "<d>" is not a parseable date — falling back to today.` |
+| `dayStartHour` out of 0–23 | `...: dayStartHour must be a number between 0 and 23 — the calendar clamps it.` |
+| `dayEndHour` out of 1–24 | `...: dayEndHour must be a number between 1 and 24 — the calendar clamps it.` |
+| `dayEndHour` ≤ `dayStartHour` | `...: dayEndHour (<e>) must be greater than dayStartHour (<s>) — the calendar clamps it.` |
 
 ### Tabs containers (`tabs` / `tabgroup`)
 
@@ -189,7 +219,7 @@ Skipped when the visual declares an `aggregate` (the effective columns are the a
 - **Warnings never block rendering** — a report with fifty warnings still renders. But visuals pointed at missing datasets or columns will be empty or partly broken, so treat warnings as a to-do list.
 - **Every message is prefixed `[datalys2]`** — filter your console on that string to see only report diagnostics.
 - **Paths name the element** — when a visual has an `id`, it appears in the path (`... (id: "orders-table")`), so giving visuals ids makes warnings much easier to trace.
-- **Column checks are skipped on aggregated visuals.** With an `aggregate` present, the visual's effective columns are the aggregate outputs, which the validator does not model — double-check those column names yourself.
+- **Column props are not checked on aggregated visuals.** With an `aggregate` present, `xColumn`, `yColumns`, `columns` and the other column props are not checked — double-check those names yourself. `columnFormats` and `conditionalFormats` are the exception: they are checked against the aggregated columns.
 - **The validator validates modal contents too**, so a broken table inside a rarely-opened modal still surfaces at load time.
 - **New filter ops or aggregate fns you invent will warn** at load *and* silently match nothing / return `null` at runtime — the two lists in the warnings are the complete grammar.
 - **Opting out silences load-time checks only.** Runtime issues (failed navigation, unknown modal on open, unsupported dataset format for filtering) still warn, by design.

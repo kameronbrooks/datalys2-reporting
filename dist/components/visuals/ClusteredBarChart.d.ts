@@ -1,9 +1,10 @@
 import React from "react";
 import type { ReportVisual, ReportVisualElement, ColorProperty, ThresholdConfig } from "../../lib/types";
+import { ChartExportProps } from "./useChartExport";
 /**
  * Props for the ClusteredBarChart component.
  */
-export interface ClusteredBarChartProps extends ReportVisual {
+export interface ClusteredBarChartProps extends ReportVisual, ChartExportProps {
     /** Additional visual elements like markers or trend lines. */
     otherElements?: ReportVisualElement[];
     /** Column to use for the X-axis (categories). */
@@ -13,7 +14,7 @@ export interface ClusteredBarChartProps extends ReportVisual {
     title?: string;
     width?: number;
     height?: number;
-    /** Minimum value for the Y-axis. Defaults to 0. */
+    /** Minimum value for the Y-axis. Defaults to 0, or lower when the data is negative. */
     minY?: number;
     /** Maximum value for the Y-axis. If not provided, calculated from data. */
     maxY?: number;

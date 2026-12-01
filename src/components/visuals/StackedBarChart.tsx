@@ -1,36 +1,68 @@
-import React, { useMemo, useRef, useState, useEffect, useContext } from "react";
+import React, { useContext, useMemo, useRef, useState } from "react";
+import { scaleOrdinal, stack, stackOffsetDiverging } from "d3";
 import { AppContext } from "../context/AppContext";
-import { scaleBand, scaleLinear, scaleOrdinal, stack, max, schemeTableau10 } from "d3";
-import type { ReportVisual, ReportVisualElement, Dataset, ColorProperty } from "../../lib/types";
+import type { ReportVisual, ReportVisualElement, ColorProperty } from "../../lib/types";
+import { seriesColors } from "../../lib/color-utility";
+import { buildCategorySeries, seriesTotal, type CategoryRow } from "../../lib/series-utility";
+import { valueDomain } from "../../lib/scale-utility";
 import { VisualLegend, VisualLegendItem } from "./VisualLegend";
 import { ReportVisualElementsLayer } from "./elements/ReportVisualElementsLayer";
-import { resolveColors } from "../../lib/color-utility";
-import { isDate, printDate } from "../../lib/date-utility";
-import { FloatingTooltip } from "./Tooltip";
+import { datasetLoadState } from "./dataset-load-state";
+import { useChartExport, ChartExportProps } from "./useChartExport";
+import { ChartFrame, useChartWidth } from "./chart/ChartFrame";
+import { BottomAxis, HorizontalGrid, LeftAxis, ZeroLine } from "./chart/Axes";
+import { categoryValueLayout } from "./chart/cartesian-layout";
+import { ChartTooltip } from "./chart/ChartTooltip";
+import { chartTheme } from "./chart/chart-theme";
+import { Bar } from "./chart/Bar";
+import { measureText } from "./chart/axis-layout";
 
-export interface StackedBarChartProps extends ReportVisual {
+/**
+ * Props for the StackedBarChart component.
+ */
+export interface StackedBarChartProps extends ReportVisual, ChartExportProps {
+    /** Additional visual elements like markers or trend lines. */
     otherElements?: ReportVisualElement[];
+    /** Column to use for the X-axis (categories). */
     xColumn?: string | number;
+    /** Column(s) to use for the Y-axis (values). Each column is one layer of the stack. */
     yColumns?: string | string[];
     title?: string;
     width?: number;
     height?: number;
+    /** Minimum value for the Y-axis. Defaults to 0, or lower when the data is negative. */
     minY?: number;
+    /** Maximum value for the Y-axis. If not provided, the tallest stack. */
     maxY?: number;
     xAxisLabel?: string;
     yAxisLabel?: string;
+    /** Custom margins for the chart area. */
     chartMargin?: Partial<Record<"top" | "right" | "bottom" | "left", number>>;
+    /** Color or color palette for the series. */
     colors?: ColorProperty;
+    /** Whether to show the legend. Defaults to true. */
     showLegend?: boolean;
     legendTitle?: string;
+    /** Whether to show value labels inside the segments. Defaults to false. */
     showLabels?: boolean;
 }
 
-const defaultMargin = { top: 20, right: 20, bottom: 50, left: 50 };
+const DEFAULT_Y_COLUMNS = [1] as unknown as string[];
 
+/** Segments shorter than this get no value label. */
+const MIN_LABEL_HEIGHT = 15;
+
+/**
+ * StackedBarChart Component
+ * Renders one bar per category with the series stacked on top of each other.
+ * Positive values stack upward from zero and negative values downward.
+ */
 export const StackedBarChart: React.FC<StackedBarChartProps> = ({
+    enableExport = true,
+    exportFileName,
+    contextMenu = true,
     xColumn = 0,
-    yColumns = [1],
+    yColumns = DEFAULT_Y_COLUMNS,
     datasetId,
     otherElements,
     title,
@@ -53,265 +85,197 @@ export const StackedBarChart: React.FC<StackedBarChartProps> = ({
     showLabels = false
 }) => {
     const containerRef = useRef<HTMLDivElement>(null);
-    const [chartWidth, setChartWidth] = useState(width);
-    const [hoveredData, setHoveredData] = useState<{ x: number, y: number, label: string, value: number, series: string } | null>(null);
-
-    // Handle responsive resizing of the chart container
-    useEffect(() => {
-        if (!containerRef.current) return;
-
-        const resizeObserver = new ResizeObserver((entries) => {
-            if (!entries || entries.length === 0) return;
-            const { width } = entries[0].contentRect;
-            setChartWidth(width);
-        });
-
-        resizeObserver.observe(containerRef.current);
-
-        return () => resizeObserver.disconnect();
-    }, []);
+    const chartWidth = useChartWidth(containerRef, width);
+    const [hover, setHover] = useState<{ rowIndex: number; key: string; x: number; y: number } | null>(null);
 
     const ctx = useContext(AppContext) || { datasets: {} };
+    const { onContextMenu, exportMenu } = useChartExport({
+        containerRef,
+        filename: exportFileName || title || datasetId || 'stacked-bar',
+        enableExport,
+        contextMenu
+    });
     const dataset = ctx.datasets[datasetId];
 
-    /**
-     * Helper to find the index of a column by name or index.
-     */
-    const findColumnIndex = (column: string | number, dataset: Dataset): number | undefined => {
-        if (!dataset) return undefined;
-        if ((typeof column === "number") && (column >= 0) && (column < dataset.columns.length)) {
-            return column;
-        } else if (typeof column === "string") {
-            const colIndex = dataset.columns.indexOf(column);
-            return colIndex >= 0 ? colIndex : 0;
-        }
-        return undefined;
-    };
+    const { rows, keys } = useMemo(() => buildCategorySeries(dataset, xColumn, yColumns), [dataset, xColumn, yColumns]);
 
-    // Resolve margins with defaults
-    const resolvedMargin = useMemo(() => ({
-        top: chartMargin?.top ?? defaultMargin.top,
-        right: chartMargin?.right ?? defaultMargin.right,
-        bottom: chartMargin?.bottom ?? defaultMargin.bottom,
-        left: chartMargin?.left ?? defaultMargin.left
-    }), [chartMargin]);
+    const resolvedColors = useMemo(() => seriesColors(colors), [colors]);
+    const colorScale = useMemo(() => scaleOrdinal<string, string>()
+        .domain(keys)
+        .range(resolvedColors), [keys, resolvedColors]);
 
-    /**
-     * Process raw dataset into structured data for stacking.
-     * Maps X-axis categories and multiple Y-axis series.
-     */
-    const processedData = useMemo(() => {
-        if (!dataset) return { data: [], keys: [] };
-
-        const xIdx = findColumnIndex(xColumn, dataset);
-        const yCols = Array.isArray(yColumns) ? yColumns : [yColumns];
-        const yIndices = yCols.map(col => findColumnIndex(col, dataset)).filter(idx => idx !== undefined) as number[];
-        const keys = yIndices.map(idx => dataset.columns[idx]);
-
-        // Helper to get value from row regardless of format
-        const getValue = (row: any, colIdx: number | undefined) => {
-            if (colIdx === undefined) return undefined;
-            if (dataset.format === 'records' || dataset.format === 'record') {
-                const colName = dataset.columns[colIdx];
-                return row[colName];
-            }
-            return row[colIdx];
-        };
-
-        const data = dataset.data.map(row => {
-            const xVal = getValue(row, xIdx ?? 0);
-            const item: any = { x: isDate(xVal) ? printDate(xVal, undefined, true) : String(xVal) };
-            yIndices.forEach((yIdx, i) => {
-                item[keys[i]] = Number(getValue(row, yIdx));
-            });
-            return item;
-        });
-
-        return { data, keys };
-    }, [dataset, xColumn, yColumns]);
-
-    const { data, keys } = processedData;
-
-    const resolvedColors = useMemo(() => resolveColors(colors), [colors]);
-
-    // Map series keys to colors
-    const colorScale = useMemo(() => {
-        if (resolvedColors && resolvedColors.length > 0) {
-            return scaleOrdinal<string, string>()
-                .domain(keys)
-                .range(resolvedColors);
-        }
-        return scaleOrdinal<string, string>()
-            .domain(keys)
-            .range(schemeTableau10);
-    }, [keys, resolvedColors]);
-
-    /**
-     * Generate D3 stacked data structure.
-     * Each layer represents a series, and each element in the layer represents a bar segment.
-     */
-    const stackedData = useMemo(() => {
+    // One layer per series, in yColumns order. Diverging stacking keeps
+    // positive segments above zero and negative segments below it. A missing
+    // value takes no room in the stack (and is not drawn).
+    const layers = useMemo(() => {
         if (keys.length === 0) return [];
-        return stack().keys(keys)(data);
-    }, [data, keys]);
+        return stack<CategoryRow, string>()
+            .keys(keys)
+            .value((row, key) => row.values[key] ?? 0)
+            .offset(stackOffsetDiverging)(rows);
+    }, [rows, keys]);
 
-    const innerWidth = Math.max(0, chartWidth - resolvedMargin.left - resolvedMargin.right);
-    const innerHeight = Math.max(0, height - resolvedMargin.top - resolvedMargin.bottom);
+    // Value axis: spans the tallest positive and the deepest negative stack.
+    const domain = useMemo(() => {
+        const ends: number[] = [];
+        for (const layer of layers) for (const segment of layer) ends.push(segment[0], segment[1]);
+        return valueDomain(ends, { min: minY, max: maxY });
+    }, [layers, minY, maxY]);
 
-    // X-axis scale (Band)
-    const xScale = useMemo(() => {
-        return scaleBand()
-            .domain(data.map(d => d.x))
-            .range([0, innerWidth])
-            .padding(0.2);
-    }, [data, innerWidth]);
+    // Margins sized to the tick labels on both axes, the two scales, and the ticks.
+    const layout = useMemo(() => categoryValueLayout({
+        rows,
+        domain,
+        chartWidth,
+        height,
+        chartMargin,
+        xAxisLabel,
+        yAxisLabel,
+        scale: { type: "band", padding: 0.2 }
+    }), [rows, domain, chartWidth, height, chartMargin, xAxisLabel, yAxisLabel]);
+    const { margin: plotMargin, innerWidth, innerHeight, xScale, yScale, xTicks, yTicks } = layout;
 
-    // Y-axis scale (Linear)
-    const yScale = useMemo(() => {
-        const maxStack = max(stackedData, layer => max(layer, d => d[1])) || 0;
-        const computedMaxY = maxY !== undefined ? maxY : maxStack;
-        const computedMinY = minY !== undefined ? minY : 0;
-
-        return scaleLinear()
-            .domain([computedMinY, computedMaxY])
-            .range([innerHeight, 0]);
-    }, [stackedData, maxY, minY, innerHeight]);
-
-    const containerStyle: React.CSSProperties = {
-        padding: padding ?? 10,
-        margin: margin ?? 0,
-        border: border ? "1px solid var(--dl2-border-main)" : undefined,
-        boxShadow: shadow ? "2px 2px 5px var(--dl2-shadow)" : undefined,
-        minHeight: "300px",
-        display: "flex",
-        flexDirection: "column",
-        flex: flex ?? 1
-    };
-
-    // Prepare items for the legend component
     const legendItems: VisualLegendItem[] = useMemo(() => {
-        return keys.map((key, index) => {
-            const total = data.reduce((acc, item) => acc + (item[key] || 0), 0);
-            const grandTotal = data.reduce((acc, item) => {
-                return acc + keys.reduce((kAcc, k) => kAcc + (item[k] || 0), 0);
-            }, 0);
-            
-            return {
-                key: key,
-                label: key,
-                value: total,
-                percentage: grandTotal > 0 ? (total / grandTotal) * 100 : 0,
-                fill: colorScale(key)
-            };
-        });
-    }, [keys, data, colorScale]);
+        const totals = keys.map(key => seriesTotal(rows, key));
+        const grandTotal = totals.reduce((sum, total) => sum + total, 0);
+        return keys.map((key, index) => ({
+            key,
+            label: key,
+            value: totals[index],
+            percentage: grandTotal > 0 ? (totals[index] / grandTotal) * 100 : 0,
+            fill: colorScale(key)
+        }));
+    }, [keys, rows, colorScale]);
 
-    if (!dataset || data.length === 0) {
-        return (
-            <div className="dl2-stacked-bar-chart dl2-visual-container" style={containerStyle} ref={containerRef}>
-                {title && <h3 className="dl2-chart-title">{title}</h3>}
-                {description && <p className="dl2-chart-description">{description}</p>}
-                <div className="dl2-chart-empty">No data available.</div>
-            </div>
-        );
-    }
+    const hasData = !!dataset && rows.length > 0 && keys.length > 0;
+    const [domainMin, domainMax] = domain;
+    const clampToDomain = (value: number) => Math.min(Math.max(value, domainMin), domainMax);
+    // Bars are capped in width and centred in their category.
+    const barWidth = Math.min(chartTheme.maxBarWidth, xScale.bandwidth);
+    const barInset = (xScale.bandwidth - barWidth) / 2;
+
+    // The outer ends of each row's stack: only the segment that ends there is rounded.
+    const stackEnds = useMemo(() => rows.map((_, rowIndex) => {
+        let top = 0;
+        let bottom = 0;
+        for (const layer of layers) {
+            const segment = layer[rowIndex];
+            if (!segment || segment.data.values[layer.key] === null || segment.data.values[layer.key] === undefined) continue;
+            top = Math.max(top, segment[0], segment[1]);
+            bottom = Math.min(bottom, segment[0], segment[1]);
+        }
+        return { top, bottom };
+    }), [rows, layers]);
+
+    const hoveredRow = hover ? rows[hover.rowIndex] : undefined;
+    const hoveredValue = hover && hoveredRow ? hoveredRow.values[hover.key] : null;
 
     return (
-        <div className="dl2-stacked-bar-chart dl2-visual-container" style={containerStyle} ref={containerRef}>
-            {title && <h3 className="dl2-chart-title">{title}</h3>}
-            {description && <p className="dl2-chart-description">{description}</p>}
+        <ChartFrame
+            className="dl2-stacked-bar-chart"
+            title={title}
+            description={description}
+            containerRef={containerRef}
+            onContextMenu={onContextMenu}
+            padding={padding}
+            margin={margin}
+            border={border}
+            shadow={shadow}
+            flex={flex}
+            emptyState={hasData ? undefined : (datasetLoadState(ctx, datasetId) ?? <div className="dl2-chart-empty">No data available.</div>)}
+            legend={showLegend && legendItems.length > 0 ? <VisualLegend title={legendTitle} items={legendItems} /> : null}
+            footer={exportMenu}
+        >
+            <svg
+                className="dl2-chart-svg"
+                width="100%"
+                height={height}
+                viewBox={`0 0 ${chartWidth} ${height}`}
+                role="img"
+                aria-label={title ?? "Stacked Bar Chart"}
+                style={{ display: "block", maxWidth: "100%" }}
+            >
+                <g transform={`translate(${plotMargin.left}, ${plotMargin.top})`}>
+                    <HorizontalGrid positions={yTicks.map(tick => tick.position)} width={innerWidth} />
 
-            <div style={{ flex: 1, width: "100%", minHeight: 0, position: "relative" }}>
-                <svg
-                    className="dl2-chart-svg"
-                    width={chartWidth}
-                    height={height}
-                    role="img"
-                    aria-label={title ?? "Stacked Bar Chart"}
-                    style={{ display: "block", maxWidth: "100%" }}
-                >
-                    <g transform={`translate(${resolvedMargin.left}, ${resolvedMargin.top})`}>
-                        {/* Background Grid lines */}
-                        <g className="grid-lines">
-                            {yScale.ticks(5).map(tick => (
-                                <line
-                                    key={tick}
-                                    x1={0}
-                                    x2={innerWidth}
-                                    y1={yScale(tick)}
-                                    y2={yScale(tick)}
-                                    stroke="var(--dl2-border-table)"
-                                    strokeDasharray="3 3"
-                                />
-                            ))}
-                        </g>
+                    {/* Stacked bars: one group per series, one segment per row */}
+                    <g className="dl2-series-layer">
+                        {layers.map((layer) => (
+                            <g key={layer.key} className="dl2-series" fill={colorScale(layer.key)}>
+                                {layer.map((segment, rowIndex) => {
+                                    const row = segment.data;
+                                    const value = row.values[layer.key];
+                                    const barX = xScale.start(rowIndex) + barInset;
+                                    // A missing value draws nothing; it is not a zero.
+                                    if (value === null || value === undefined || !Number.isFinite(barX)) return null;
 
-                        {/* Render Stacked Bars */}
-                        {stackedData.map((layer) => (
-                            <g key={layer.key} fill={colorScale(layer.key)}>
-                                {layer.map((d, i) => {
-                                    const x = xScale(String(d.data.x));
-                                    const width = xScale.bandwidth();
-                                    const y = yScale(d[1]);
-                                    const height = yScale(d[0]) - yScale(d[1]);
-                                    const value = d[1] - d[0];
-                                    const isHovered = hoveredData?.label === String(d.data.x) && hoveredData?.series === layer.key;
+                                    // The segment's span on the value axis, cut off at the ends of the axis.
+                                    const upper = Math.max(segment[0], segment[1]);
+                                    const lower = Math.min(segment[0], segment[1]);
+                                    let topY = yScale(clampToDomain(upper));
+                                    let bottomY = yScale(clampToDomain(lower));
+                                    // Zero, or a segment entirely outside the axis: nothing to draw.
+                                    if (!(bottomY - topY > 0) || !Number.isFinite(topY)) return null;
 
-                                    if (x === undefined) return null;
+                                    // A thin gap on the side facing zero separates a segment from the one
+                                    // it sits on, so the outer end of the stack stays at its true value.
+                                    if (bottomY - topY > chartTheme.barGap + 1) {
+                                        if (value > 0 && lower > 0) bottomY -= chartTheme.barGap;
+                                        if (value < 0 && upper < 0) topY += chartTheme.barGap;
+                                    }
+                                    const barHeight = bottomY - topY;
+
+                                    // Only the segment at the outer end of the stack is rounded, and not where the axis cuts it off.
+                                    const ends = stackEnds[rowIndex];
+                                    const end = value > 0 && upper === ends.top && upper <= domainMax
+                                        ? "top"
+                                        : (value < 0 && lower === ends.bottom && lower >= domainMin ? "bottom" : "none");
+
+                                    const track = (event: React.MouseEvent) =>
+                                        setHover({ rowIndex, key: layer.key, x: event.clientX, y: event.clientY });
+                                    const label = showLabels && barHeight > MIN_LABEL_HEIGHT ? value.toLocaleString() : null;
 
                                     return (
-                                        <g key={i}>
-                                            <rect
-                                                x={x}
-                                                y={y}
-                                                width={width}
-                                                height={height}
-                                                fillOpacity={isHovered ? 0.8 : 1}
-                                                stroke={isHovered ? "var(--dl2-text-main)" : "none"}
-                                                strokeWidth={1}
-                                                onMouseEnter={(e) => {
-                                                    const rect = containerRef.current?.getBoundingClientRect();
-                                                    if (rect) {
-                                                        setHoveredData({
-                                                            x: e.clientX,
-                                                            y: e.clientY,
-                                                            label: String(d.data.x),
-                                                            value: value,
-                                                            series: layer.key
-                                                        });
-                                                    }
-                                                }}
-                                                onMouseMove={(e) => {
-                                                    const rect = containerRef.current?.getBoundingClientRect();
-                                                    if (rect) {
-                                                        setHoveredData({
-                                                            x: e.clientX,
-                                                            y: e.clientY,
-                                                            label: String(d.data.x),
-                                                            value: value,
-                                                            series: layer.key
-                                                        });
-                                                    }
-                                                }}
-                                                onMouseLeave={() => setHoveredData(null)}
-                                                style={{ 
-                                                    transition: "all 0.2s",
-                                                    cursor: "pointer",
-                                                    filter: isHovered ? "brightness(1.1)" : "none"
-                                                }}
+                                        <g key={row.key}>
+                                            <Bar
+                                                x={barX}
+                                                y={topY}
+                                                width={barWidth}
+                                                height={barHeight}
+                                                end={end}
+                                                className={hover?.rowIndex === rowIndex && hover?.key === layer.key ? "dl2-bar--hover" : undefined}
+                                                pointerEvents="none"
                                             />
-                                            {/* Optional value labels inside bars */}
-                                            {showLabels && height > 15 && (
+                                            {/* Hover target: the segment's height across the whole category, so narrow bars are easy to reach */}
+                                            <rect
+                                                className="dl2-bar-hit"
+                                                x={xScale.start(rowIndex)}
+                                                y={topY}
+                                                width={xScale.bandwidth}
+                                                height={barHeight}
+                                                fill="transparent"
+                                                stroke="none"
+                                                onMouseEnter={track}
+                                                onMouseMove={track}
+                                                onMouseLeave={() => setHover(null)}
+                                            />
+                                            {/* Optional value label inside the segment, with a dark edge so it reads on every series color */}
+                                            {label !== null && measureText(label, chartTheme.valueLabelFontSize) <= barWidth - 4 && (
                                                 <text
-                                                    x={x + width / 2}
-                                                    y={y + height / 2}
+                                                    className="dl2-value-label dl2-value-label--inside"
+                                                    x={barX + barWidth / 2}
+                                                    y={topY + barHeight / 2}
                                                     textAnchor="middle"
-                                                    dominantBaseline="middle"
-                                                    fill="white"
-                                                    fontSize="10px"
-                                                    style={{ pointerEvents: "none", textShadow: "0px 0px 2px rgba(0,0,0,0.5)" }}
+                                                    dominantBaseline="central"
+                                                    fill="#ffffff"
+                                                    stroke="rgba(0, 0, 0, 0.45)"
+                                                    strokeWidth={2.5}
+                                                    strokeLinejoin="round"
+                                                    fontSize={chartTheme.valueLabelFontSize}
+                                                    fontWeight={600}
+                                                    style={{ pointerEvents: "none", paintOrder: "stroke" }}
                                                 >
-                                                    {value.toLocaleString()}
+                                                    {label}
                                                 </text>
                                             )}
                                         </g>
@@ -319,112 +283,38 @@ export const StackedBarChart: React.FC<StackedBarChartProps> = ({
                                 })}
                             </g>
                         ))}
-
-                        {/* X Axis Rendering */}
-                        <g transform={`translate(0, ${innerHeight})`}>
-                            <line x1={0} x2={innerWidth} y1={0} y2={0} stroke="var(--dl2-text-main)" />
-                            {xScale.domain().map((d, i) => {
-                                // Simple logic to skip labels if too many to prevent overlap
-                                const skip = Math.ceil(xScale.domain().length / 10);
-                                if (i % skip !== 0) return null;
-                                
-                                const x = xScale(d);
-                                if (x === undefined) return null;
-                                
-                                return (
-                                    <g key={d} transform={`translate(${x + xScale.bandwidth() / 2}, 0)`}>
-                                        <line y2={6} stroke="var(--dl2-text-main)" />
-                                        <text
-                                            y={20}
-                                            textAnchor="middle"
-                                            fontSize="10px"
-                                            fill="var(--dl2-text-main)"
-                                        >
-                                            {d}
-                                        </text>
-                                    </g>
-                                );
-                            })}
-                            {xAxisLabel && (
-                                <text
-                                    x={innerWidth / 2}
-                                    y={40}
-                                    textAnchor="middle"
-                                    fontSize="12px"
-                                    fontWeight="bold"
-                                    fill="var(--dl2-text-main)"
-                                >
-                                    {xAxisLabel}
-                                </text>
-                            )}
-                        </g>
-
-                        {/* Y Axis Rendering */}
-                        <g>
-                            <line y1={0} y2={innerHeight} stroke="var(--dl2-text-main)" />
-                            {yScale.ticks(5).map(tick => (
-                                <g key={tick} transform={`translate(0, ${yScale(tick)})`}>
-                                    <line x2={-6} stroke="var(--dl2-text-main)" />
-                                    <text
-                                        x={-10}
-                                        dy="0.32em"
-                                        textAnchor="end"
-                                        fontSize="10px"
-                                        fill="var(--dl2-text-main)"
-                                    >
-                                        {tick}
-                                    </text>
-                                </g>
-                            ))}
-                            {yAxisLabel && (
-                                <text
-                                    transform="rotate(-90)"
-                                    x={-innerHeight / 2}
-                                    y={-35}
-                                    textAnchor="middle"
-                                    fontSize="12px"
-                                    fontWeight="bold"
-                                    fill="var(--dl2-text-main)"
-                                >
-                                    {yAxisLabel}
-                                </text>
-                            )}
-                        </g>
-
-                        {/* Overlay layer for additional visual elements */}
-                        <ReportVisualElementsLayer
-                            elements={otherElements}
-                            innerWidth={innerWidth}
-                            innerHeight={innerHeight}
-                            xScale={xScale as any}
-                            yScale={yScale as any}
-                            defaultValueAxis="y"
-                        />
                     </g>
-                </svg>
 
-                {/* Interactive Tooltip */}
-                {hoveredData && (
-                    <FloatingTooltip
-                        left={hoveredData.x}
-                        top={hoveredData.y}
-                        content={
-                            <>
-                                <div style={{ fontWeight: "bold" }}>{hoveredData.label}</div>
-                                <div>{hoveredData.series}: {hoveredData.value.toLocaleString()}</div>
-                            </>
-                        }
+                    {domainMin < 0 && domainMax > 0 && <ZeroLine y={yScale(0)} width={innerWidth} />}
+                    <BottomAxis y={innerHeight} width={innerWidth} ticks={xTicks} label={xAxisLabel} rotate={layout.xRotate} labelOffset={layout.xLabelOffset} />
+                    <LeftAxis height={innerHeight} ticks={yTicks} label={yAxisLabel} marginLeft={plotMargin.left} />
+
+                    {/* Overlay layer for additional visual elements */}
+                    <ReportVisualElementsLayer
+                        elements={otherElements}
+                        innerWidth={innerWidth}
+                        innerHeight={innerHeight}
+                        xScale={xScale.byLabel as any}
+                        yScale={yScale as any}
+                        defaultValueAxis="y"
                     />
-                )}
-            </div>
+                </g>
+            </svg>
 
-            {/* Optional Legend */}
-            {showLegend && legendItems.length > 0 && (
-                <VisualLegend
-                    title={legendTitle}
-                    items={legendItems}
+            {hover && hoveredRow && hoveredValue !== null && hoveredValue !== undefined && (
+                <ChartTooltip
+                    x={hover.x}
+                    y={hover.y}
+                    title={hoveredRow.label}
+                    rows={[
+                        { color: colorScale(hover.key), label: hover.key, value: hoveredValue.toLocaleString() },
+                        {
+                            label: "Total",
+                            value: keys.reduce((sum, key) => sum + (hoveredRow.values[key] ?? 0), 0).toLocaleString()
+                        }
+                    ]}
                 />
             )}
-        </div>
+        </ChartFrame>
     );
 };

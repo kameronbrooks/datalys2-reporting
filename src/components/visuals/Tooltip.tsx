@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useLayoutEffect } from "react";
+import React, { useState, useRef, useLayoutEffect } from "react";
 
 export interface TooltipProps {
     content: React.ReactNode;
@@ -6,80 +6,24 @@ export interface TooltipProps {
 }
 
 /**
- * A standard tooltip that wraps an element and shows content on hover.
+ * A standard tooltip that wraps an element and shows content on hover,
+ * following the pointer. Line breaks in string content are kept.
  */
 export const Tooltip: React.FC<TooltipProps> = ({ content, children }) => {
-    const [isVisible, setIsVisible] = useState(false);
-    const [position, setPosition] = useState({ top: 0, left: 0 });
-    const containerRef = useRef<HTMLDivElement>(null);
-    const tooltipRef = useRef<HTMLDivElement>(null);
+    const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null);
 
-    const handleMouseEnter = (e: React.MouseEvent) => {
-        setIsVisible(true);
-        updatePosition(e.clientX, e.clientY);
-    };
-
-    const handleMouseLeave = () => {
-        setIsVisible(false);
-    };
-
-    const handleMouseMove = (e: React.MouseEvent) => {
-        if (isVisible) {
-            updatePosition(e.clientX, e.clientY);
-        }
-    };
-
-    /**
-     * Calculates the optimal position for the tooltip relative to the mouse cursor.
-     * Ensures the tooltip stays within the viewport boundaries.
-     */
-    const updatePosition = (clientX: number, clientY: number) => {
-        // Defer to FloatingTooltip logic via reuse if possible, but for now duplicate logic to keep independent or refactor
-        // Actually, let's reuse the logic by calling a helper or just using the same logic.
-        // But since we want to expose a FloatingTooltip, let's implement the logic there and reuse it or just implement it here.
-        
-        // Since we can't easily share state between this and FloatingTooltip without a hook, 
-        // I'll just keep this implementation simple and robust.
-        
-        const tooltipEl = tooltipRef.current;
-        if (!tooltipEl) return;
-
-        const { top, left } = calculatePosition(clientX, clientY, tooltipEl.offsetWidth, tooltipEl.offsetHeight);
-        setPosition({ top, left });
-    };
+    const track = (e: React.MouseEvent) => setPointer({ x: e.clientX, y: e.clientY });
 
     return (
         <div
-            ref={containerRef}
-            onMouseEnter={handleMouseEnter}
-            onMouseLeave={handleMouseLeave}
-            onMouseMove={handleMouseMove}
+            onMouseEnter={track}
+            onMouseMove={track}
+            onMouseLeave={() => setPointer(null)}
             style={{ display: 'inline-block', position: 'relative' }}
         >
             {children}
-            {isVisible && (
-                <div
-                    ref={tooltipRef}
-                    style={{
-                        position: 'fixed',
-                        top: position.top,
-                        left: position.left,
-                        backgroundColor: 'var(--dl2-bg-main)',
-                        color: 'var(--dl2-text-main)',
-                        border: '1px solid var(--dl2-border-main)',
-                        padding: '8px 12px',
-                        borderRadius: '4px',
-                        fontSize: '0.85em',
-                        zIndex: 10000,
-                        pointerEvents: 'none',
-                        whiteSpace: 'pre-line',
-                        maxWidth: '300px',
-                        boxShadow: '0 2px 8px var(--dl2-shadow)'
-                    }}
-                >
-                    {content}
-                </div>
-            )}
+            {/* FloatingTooltip measures itself and settles its position before the first paint. */}
+            {pointer && <FloatingTooltip left={pointer.x} top={pointer.y} content={content} className="dl2-tooltip" />}
         </div>
     );
 };
@@ -102,7 +46,7 @@ export interface FloatingTooltipProps {
  * Ideal for charts where the tooltip follows the mouse or is positioned on datapoints.
  * Keeps itself within the viewport.
  */
-export const FloatingTooltip: React.FC<FloatingTooltipProps> = ({ left, top, content, className, coords = 'client' }) => {
+export const FloatingTooltip: React.FC<FloatingTooltipProps> = ({ left, top, content, className = 'dl2-tooltip', coords = 'client' }) => {
     const tooltipRef = useRef<HTMLDivElement>(null);
     const [pos, setPos] = useState({ top, left });
 
@@ -123,17 +67,15 @@ export const FloatingTooltip: React.FC<FloatingTooltipProps> = ({ left, top, con
                 position: 'fixed', // Always use fixed for viewport-relative positioning
                 top: pos.top,
                 left: pos.left,
-                backgroundColor: 'var(--dl2-bg-main)',
-                color: 'var(--dl2-text-main)',
-                border: '1px solid var(--dl2-border-main)',
-                padding: '8px 12px',
-                borderRadius: '4px',
-                fontSize: '0.85em',
+                // Surface, border, radius and type come from the dl2-tooltip classes.
                 zIndex: 10000,
                 pointerEvents: 'none',
-                whiteSpace: 'nowrap',
-                maxWidth: '300px',
-                boxShadow: '0 2px 8px var(--dl2-shadow)',
+                // Long text wraps inside the box instead of running out of it,
+                // and the box never exceeds the viewport.
+                whiteSpace: 'pre-line',
+                overflowWrap: 'anywhere',
+                width: 'max-content',
+                maxWidth: 'min(320px, calc(100vw - 20px))',
                 transition: 'top 0.05s, left 0.05s' // Smooth movement
             }}
         >

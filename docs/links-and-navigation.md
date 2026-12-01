@@ -70,7 +70,7 @@ Anywhere you can emit an anchor whose `href` is `#<visual-id>`, clicking it navi
 { "type": "card", "contentType": "md", "text": "See the [orders table](#orders-table) for details." }
 ```
 
-This also means `contentType: "html"` cards, or any other markup that produces `<a href="#...">`, participate in navigation for free.
+This also means `contentType: "html"` cards, or any other markup that produces `<a href="#...">`, participate in navigation for free. Clicking a hash link whose target is already in the address bar navigates again, so the same link keeps working after the reader has scrolled or switched pages.
 
 ## Deep links
 

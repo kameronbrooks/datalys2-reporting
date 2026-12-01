@@ -31,11 +31,11 @@ export const Headbar: React.FC<HeadbarProps> = ({ title, description, author, la
     };
 
     return (
-        <header className='dl2-head-bar' style={{ position: 'relative' }}>
+        <header className='dl2-head-bar'>
             <h1>{title}</h1>
-            <div style={{ fontSize: '0.9em', color: 'inherit', opacity: 0.9 }}>
+            <div className="dl2-headbar-meta">
                 {author && <span>Author: {author}</span>}
-                {lastUpdated && <span> | Last Updated: {lastUpdated}</span>}
+                {lastUpdated && <span>{author ? ' | ' : ''}Last Updated: {lastUpdated}</span>}
             </div>
             {hasSavedState && (
                 <button

@@ -1,5 +1,5 @@
 import { Dataset, FilterCondition, FilterExpression } from "./types";
-import { rowMatches } from "./filter-utility";
+import { evaluateFilter } from "./filter-utility";
 
 /**
  * Conditional formatting for tables and checklists.
@@ -72,6 +72,10 @@ export function evaluateConditionalFormats(
     const result: RowConditionalFormats = { cells: {} };
     let matchedAny = false;
 
+    // A rule whose `when` is malformed (evaluates to undefined) styles nothing —
+    // skipping the condition must not turn the rule into "always".
+    const matches = (rule: ConditionalFormat) => evaluateFilter(row, rule.when, dataset) === true;
+
     for (const rule of rules) {
         if (!rule || !rule.when) continue;
         const resolved: ResolvedFormat = { className: presetClassName(rule.style), style: rule.css };
@@ -79,14 +83,14 @@ export function evaluateConditionalFormats(
 
         if (rule.target === 'row') {
             if (result.row) continue; // an earlier row rule already won
-            if (rowMatches(row, rule.when, dataset)) {
+            if (matches(rule)) {
                 result.row = resolved;
                 matchedAny = true;
             }
         } else {
             const columns = ruleColumns(rule).filter(col => result.cells[col] === undefined);
             if (columns.length === 0) continue;
-            if (rowMatches(row, rule.when, dataset)) {
+            if (matches(rule)) {
                 columns.forEach(col => { result.cells[col] = resolved; });
                 matchedAny = true;
             }

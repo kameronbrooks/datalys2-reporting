@@ -58,7 +58,7 @@ A templated property accepts either a plain string or an object:
 | `{ "expr": "..." }` | `object` | — | The **whole value** is a single JavaScript expression — no `{{ }}` needed. Useful when the entire title/text is computed. |
 | `{ "unsafeJs": "..." }` | `object` | — | Alias for `expr` (takes precedence if both are set). The name is a reminder that this is arbitrary code execution. |
 
-Results are stringified for display: `null`/`undefined` render as an empty string, numbers and booleans via `String(...)`, and objects/arrays as JSON. If an expression throws, the console logs `Failed to evaluate template expression` and the placeholder renders as an empty string — the report keeps working.
+Results are stringified for display: `null`/`undefined` render as an empty string, numbers and booleans via `String(...)`, dates as `YYYY-MM-DD` in UTC (with ` hh:mm:ss` added when the value has a time of day), and other objects/arrays as JSON. If an expression throws, the console logs `Failed to evaluate template expression` and the placeholder renders as an empty string — the report keeps working.
 
 ## Available variables
 
@@ -84,7 +84,7 @@ The helpers are destructured into scope, so `{{ count('sales') }}` and `{{ helpe
 | `max` | `max(datasetId, column)` | Largest numeric value in a column. |
 | `formatNumber` | `formatNumber(value, digits?)` | Locale-formatted number (e.g. `12,345.6`); with `digits`, fixed decimals via `toFixed`. Non-numeric input renders empty. |
 | `formatPercent` | `formatPercent(value, digits?)` | Multiplies by 100 and appends `%`. `digits` defaults to `1` — `formatPercent(0.257)` → `"25.7%"`. |
-| `formatCurrency` | `formatCurrency(value, symbol?, digits?)` | Currency string; `symbol` defaults to `"$"`, `digits` to `2` — `formatCurrency(1234.5)` → `"$1,234.50"`. |
+| `formatCurrency` | `formatCurrency(value, symbol?, digits?)` | Currency string; `symbol` defaults to `"$"`, `digits` to `2` — `formatCurrency(1234.5)` → `"$1,234.50"`. Negative values put the minus sign before the symbol: `formatCurrency(-90)` → `"-$90.00"`. |
 
 Because placeholders are full JavaScript expressions, anything else is possible too — ternaries, arithmetic, string methods, and array methods over `datasets.<id>.data` — for any computation the helpers don't cover (weighted averages, joins across datasets, and so on).
 
@@ -254,6 +254,7 @@ Template expressions execute **arbitrary JavaScript** in the viewer's browser. S
 - **Failed expressions render as empty strings**, with a `Failed to evaluate template expression` console warning. If a card renders blank, check the console.
 - **`row` is only meaningful inside row-detail modals.** In a regular page card, `row.x` is `undefined` and renders empty — no error.
 - **`undefined` and `null` render as `""`**, so a missing dataset id or column silently produces empty output rather than "undefined".
+- **Date values print as dates.** A placeholder that returns a date from a `date`/`datetime` column — for example `{{ row.due }}` in a row modal — renders as `2026-02-01`, or `2026-02-01 14:30:00` when it has a time of day (UTC), not as a quoted JSON timestamp.
 - **Aggregated numbers are raw** — wrap them in `formatNumber`/`formatCurrency`/`formatPercent` for display; `formatPercent` expects a *fraction* (0–1), not a percentage.
 - **Templates run before markdown conversion** when `contentType` is `"md"`, so template output can contain markdown syntax that will be rendered.
 - **The engine is for cards** (page cards and modal cards). Other visuals' `title` props are plain strings.

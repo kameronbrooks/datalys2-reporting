@@ -1,5 +1,6 @@
 import React from "react";
 import type { AxisVisualElement as AxisVisualElementType } from "@/types";
+import { chartTheme } from "../chart/chart-theme";
 
 export type ScaleLike<T = any> = ((value: T) => number) & {
     domain?: () => any[];
@@ -39,8 +40,10 @@ export const AxisVisualElement: React.FC<AxisVisualElementProps> = ({
     yScale,
     labelOffset = 6,
 }) => {
-    const stroke = element.color ?? "currentColor";
+    const stroke = element.color ?? chartTheme.referenceLineColor;
     const strokeWidth = element.lineWidth ?? 1;
+    // The label is drawn like axis text; the line beside it carries the color.
+    const labelProps = { fontSize: chartTheme.tickFontSize, fill: chartTheme.tickTextColor };
 
     if (element.visualElementType === "xAxis") {
         const y = element.value != null ? yScale(element.value as any) : innerHeight;
@@ -64,8 +67,7 @@ export const AxisVisualElement: React.FC<AxisVisualElementProps> = ({
                         x={innerWidth}
                         y={y - labelOffset}
                         textAnchor="end"
-                        fontSize={11}
-                        fill={stroke}
+                        {...labelProps}
                     >
                         {element.label}
                     </text>
@@ -95,8 +97,7 @@ export const AxisVisualElement: React.FC<AxisVisualElementProps> = ({
                     x={x + labelOffset}
                     y={0 + 12}
                     textAnchor="start"
-                    fontSize={11}
-                    fill={stroke}
+                    {...labelProps}
                 >
                     {element.label}
                 </text>

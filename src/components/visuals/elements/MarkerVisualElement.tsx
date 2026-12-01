@@ -1,5 +1,6 @@
 import React from "react";
 import type { MarkerVisualElement as MarkerVisualElementType } from "@/types";
+import { chartTheme } from "../chart/chart-theme";
 
 export type ScaleLike<T = any> = ((value: T) => number) & {
     domain?: () => any[];
@@ -39,7 +40,7 @@ export const MarkerVisualElement: React.FC<MarkerVisualElementProps> = ({
     yScale,
     axis = "y",
 }) => {
-    const stroke = element.color ?? "currentColor";
+    const stroke = element.color ?? chartTheme.referenceLineColor;
     const strokeWidth = element.lineWidth ?? 1;
     const size = element.size ?? 8;
     const half = size / 2;

@@ -1,5 +1,6 @@
 import React from "react";
 import type { ReportVisual, ColorProperty } from "../../lib/types";
+import { ChartExportProps } from "./useChartExport";
 export interface GaugeRange {
     from?: number | null;
     to?: number | null;
@@ -9,7 +10,7 @@ export interface GaugeRange {
 /**
  * Props for the Gauge component.
  */
-export interface GaugeProps extends ReportVisual {
+export interface GaugeProps extends ReportVisual, ChartExportProps {
     /** Column name or index to use for the gauge value. Defaults to 0. */
     valueColumn?: string | number;
     /** Row index to read the value from. Defaults to 0. */
@@ -59,4 +60,15 @@ export interface GaugeProps extends ReportVisual {
     /** Custom margins for the chart area. */
     chartMargin?: Partial<Record<"top" | "right" | "bottom" | "left", number>>;
 }
+/**
+ * Bounding box of a gauge sweep on the unit circle, in SVG directions
+ * (x right, y down), using d3's arc angles (0 = 12 o'clock, clockwise).
+ * The centre is always included because the needle hub sits there.
+ */
+export declare function arcExtent(startAngle: number, endAngle: number): {
+    xMin: number;
+    xMax: number;
+    yMin: number;
+    yMax: number;
+};
 export declare const Gauge: React.FC<GaugeProps>;

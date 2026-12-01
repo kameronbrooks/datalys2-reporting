@@ -1,6 +1,7 @@
 import React from "react";
 import type { ReportVisual, ReportVisualElement, ColorProperty } from "../../lib/types";
-export interface ScatterPlotProps extends ReportVisual {
+import { ChartExportProps } from "./useChartExport";
+export interface ScatterPlotProps extends ReportVisual, ChartExportProps {
     otherElements?: ReportVisualElement[];
     xColumn?: string | number;
     yColumn?: string | number;
@@ -22,4 +23,9 @@ export interface ScatterPlotProps extends ReportVisual {
     showTrendline?: boolean;
     showCorrelation?: boolean;
 }
+/**
+ * Scatter Plot Component
+ * One point per row on two numeric axes, optionally colored by category,
+ * with an optional regression trendline and correlation statistics.
+ */
 export declare const ScatterPlot: React.FC<ScatterPlotProps>;

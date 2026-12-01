@@ -1,6 +1,6 @@
 import React from "react";
-import type { ReportVisual, AggregateColumn, AggFn } from "../../lib/types";
-import { ColumnFormatsProp } from "../../lib/format-utility";
+import type { ReportVisual, AggregateColumn, AggFn, Dataset } from "../../lib/types";
+import { ColumnFormatsProp, ColumnFormat } from "../../lib/format-utility";
 import { ConditionalFormat } from "../../lib/conditional-format-utility";
 export interface TableProps extends ReportVisual {
     columns?: string[];
@@ -91,4 +91,19 @@ export interface TableProps extends ReportVisual {
      */
     conditionalFormats?: ConditionalFormat[];
 }
+/** Joins the truthy class names; undefined when none apply. */
+export declare const classNames: (...names: (string | false | null | undefined)[]) => string | undefined;
+/**
+ * The columns whose cells line up on the right (`dl2-table-cell--numeric`).
+ * Display only: totals keep their own numeric test. Decided per column, in
+ * this order:
+ *   1. a `columnFormats` entry — number/currency/percent is numeric, date is not;
+ *   2. the dataset's declared dtype — int/float/number is numeric,
+ *      str/bool/date/datetime is not;
+ *   3. the values — numeric when the column has a value and every non-empty
+ *      one is a JS number (numeric-looking strings, dates and booleans are not).
+ * Scans every row, not the visible page, so paging and searching never
+ * change a column's alignment.
+ */
+export declare function numericColumnSet(columns: string[], dataset: Dataset | undefined, records: Record<string, any>[], formats: Record<string, ColumnFormat>): Set<string>;
 export declare const Table: React.FC<TableProps>;

@@ -1,4 +1,4 @@
-import { isDate, printDate } from "./date-utility";
+import { fromISOString, isDate, printDate } from "./date-utility";
 
 /**
  * Per-column display formatting for tables and checklists.
@@ -47,8 +47,12 @@ export function resolveColumnFormats(prop?: ColumnFormatsProp): Record<string, C
 
 function toNumber(value: any): number | undefined {
     if (typeof value === 'number') return isNaN(value) ? undefined : value;
-    if (isDate(value)) return (value as Date).getTime();
+    // Dates are not numbers here: their epoch millis would be formatted as a
+    // huge number/currency/duration. The caller prints them as dates instead.
+    if (isDate(value)) return undefined;
     if (value === null || value === undefined || value === '') return undefined;
+    // Number('  ') is 0, but a blank string is not a zero.
+    if (typeof value === 'string' && value.trim() === '') return undefined;
     const n = Number(value);
     return isNaN(n) ? undefined : n;
 }
@@ -62,7 +66,9 @@ export function formatValue(value: any, spec: ColumnFormat): string {
 
     if (spec.format === 'date') {
         if (isDate(value)) return printDate(value, undefined, true);
-        const date = new Date(value);
+        // Strings go through the dataset date parser so zone-less date-times
+        // are read as UTC, like date columns.
+        const date = typeof value === 'string' ? fromISOString(value) : new Date(value);
         return isNaN(date.getTime()) ? String(value) : printDate(date, undefined, true);
     }
 
@@ -94,7 +100,8 @@ export function formatValue(value: any, spec: ColumnFormat): string {
             if (spec.digits !== undefined) {
                 return n.toLocaleString(undefined, { minimumFractionDigits: spec.digits, maximumFractionDigits: spec.digits });
             }
-            return (+n.toFixed(4)).toLocaleString();
+            // toLocaleString caps at 3 fraction digits unless told otherwise.
+            return (+n.toFixed(4)).toLocaleString(undefined, { maximumFractionDigits: 4 });
         }
     }
 }

@@ -52,8 +52,11 @@ If the reader re-sorts by `region`, that sort survives a reload. `defaultSort` r
 | Table | Sort keys (including multi-sort order), hidden columns, active grouping column. |
 | Checklist | Sort keys, hidden columns, hidden status chips (the All / Pending / Due Soon / Overdue / Complete selection). |
 | Tabs (`tabs` / `tabgroup`) | The active tab index. |
+| Calendar | The active view (month / week / day). The anchor date deliberately resets to `defaultDate`/today on every load. |
 
 Everything else is deliberately session-only: table/checklist **search text**, the **current page** of pagination, and **collapsed group** state reset on every load.
+
+Note that pagination and collapsed groups are also ignored when [printing](printing.md) — paper shows every row.
 
 ## Configuration
 
@@ -67,8 +70,12 @@ Everything else is deliberately session-only: table/checklist **search text**, t
 Each visual's state is stored under the `localStorage` key:
 
 ```
-dl2state:<report-namespace>:<visual-id>
+dl2state2:<report-namespace>:<visual-id>
 ```
+
+In the key, any `:` in the report namespace is written as `%3A` (and `%` as `%25`), so the namespace never contains a colon. A report titled `Sales: EMEA` saves under `dl2state2:Sales%3A EMEA:<visual-id>`. This keeps reports whose names share a beginning apart: resetting `Sales` never clears the state of `Sales: EMEA`.
+
+Earlier versions used `dl2state:<report-namespace>:<visual-id>` with the namespace written as-is. State saved under those keys still loads. A visual's old entry is replaced by a new-format one the next time that visual saves, and a report-wide reset stops the report from reading its old entries.
 
 The report namespace is resolved once per load, first match wins:
 
@@ -84,8 +91,8 @@ The namespace is trimmed and capped at 120 characters. If your report titles cha
 
 ## Resetting
 
-- **One visual:** right-click a table or checklist header and choose **Reset view**. This clears that visual's saved state and restores the config-defined defaults (`defaultSort`, `hiddenColumns`, `groupBy`, chips), and also clears the search box and returns to page 1. Tabs visuals have no context menu; their saved tab is cleared by the report-wide reset.
-- **Whole report:** a **Reset view** button appears at the right of the headbar whenever the report has *any* saved customizations (it hides itself otherwise, and appears live as soon as something is saved). Clicking it removes every `dl2state` entry for this report's namespace and reloads the page so all visuals return to their configured defaults.
+- **One visual:** right-click a table or checklist header and choose **Reset view**. This clears that visual's saved state and restores the config-defined defaults (`defaultSort`, `hiddenColumns`, `groupBy`, chips), and also clears the search box and returns to page 1. Nothing is written back to storage until the reader changes something again. Tabs visuals have no context menu; their saved tab is cleared by the report-wide reset.
+- **Whole report:** a **Reset view** button appears at the right of the headbar whenever the report has *any* saved customizations (it hides itself otherwise, and appears live as soon as something is saved). Clicking it removes every `dl2state2` entry for this report's namespace and reloads the page so all visuals return to their configured defaults. Other reports' saved state is never touched, even when their names start with this report's name.
 
 ## Examples
 

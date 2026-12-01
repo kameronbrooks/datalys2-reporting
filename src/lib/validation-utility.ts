@@ -3,6 +3,7 @@ import { resolveElementKind } from "./element-utility";
 import { findPageIndexForTarget } from "./navigation-utility";
 import { KNOWN_COLUMN_FORMATS } from "./format-utility";
 import { KNOWN_CF_STYLES, ruleColumns } from "./conditional-format-utility";
+import { aggregateOutputName } from "./aggregate-utility";
 
 /**
  * Information the validator needs about the visual registry.
@@ -12,6 +13,19 @@ export interface ValidationRegistryInfo {
     knownVisualTypes: string[];
     /** Visual types that do not require a datasetId (e.g. 'card', 'tabs'). */
     datasetlessTypes: string[];
+}
+
+/**
+ * Optional extras for validateAppData.
+ */
+export interface ValidationOptions {
+    /**
+     * The dataset declarations as written in the config, keyed by id.
+     * `data.datasets` normally holds the RESOLVED datasets, where a derived
+     * dataset no longer carries its `source`/`filter`/`aggregate`; pass the
+     * declarations so those can be validated too.
+     */
+    declarations?: Record<string, Dataset>;
 }
 
 const WARN_PREFIX = '[datalys2]';
@@ -26,6 +40,36 @@ function warn(message: string): void {
 function describeElement(el: any, path: string): string {
     const id = el && el.id ? ` (id: "${el.id}")` : '';
     return `${path}${id}`;
+}
+
+/**
+ * Returns the dataset when its column list is known. An empty column list
+ * means the schema is unknown (e.g. a remote dataset whose fetch failed) —
+ * checking column names against it would flag every column.
+ */
+function withKnownColumns(dataset: Dataset | undefined): Dataset | undefined {
+    return dataset && Array.isArray(dataset.columns) && dataset.columns.length > 0 ? dataset : undefined;
+}
+
+/**
+ * The dataset a visual sees after its own `aggregate`: group columns followed
+ * by the aggregate output names (mirrors aggregateDataset, including the
+ * cases where it leaves the dataset unchanged).
+ */
+function aggregatedView(dataset: Dataset | undefined, aggregate: any): Dataset | undefined {
+    if (!dataset || !aggregate || typeof aggregate !== 'object') return dataset;
+    if (dataset.format !== 'table' && dataset.format !== 'records') return dataset;
+    if (!Array.isArray(aggregate.groupBy) || aggregate.groupBy.length === 0 || !Array.isArray(aggregate.aggregates)) return dataset;
+    const groupColumns = aggregate.groupBy.map((col: any) => typeof col === 'string' ? col : (dataset.columns[col] ?? String(col)));
+    return { ...dataset, columns: [...groupColumns, ...aggregateOutputNames(aggregate.aggregates, dataset)] };
+}
+
+/** Output column names of a list of aggregate specs (`as`, else `fn_column`). */
+function aggregateOutputNames(aggregates: any, dataset: Dataset): string[] {
+    if (!Array.isArray(aggregates)) return [];
+    return aggregates
+        .filter((agg: any) => agg && typeof agg === 'object')
+        .map((agg: any) => aggregateOutputName(agg, dataset));
 }
 
 /**
@@ -100,14 +144,16 @@ function validateAggregateSpec(aggregate: any, dataset: Dataset | undefined, pat
 /**
  * Validates a `columnFormats` prop: keys must be dataset columns, values a
  * known format kind (shorthand string) or an object with one.
+ * @param extraKeys Non-column names that may also be formatted (the table's
+ * group-aggregate output names).
  */
-function validateColumnFormats(columnFormats: any, dataset: Dataset | undefined, path: string): void {
+function validateColumnFormats(columnFormats: any, dataset: Dataset | undefined, path: string, extraKeys: string[] = []): void {
     if (typeof columnFormats !== 'object' || Array.isArray(columnFormats)) {
         warn(`${path}: columnFormats must be an object keyed by column name.`);
         return;
     }
     for (const col in columnFormats) {
-        if (dataset && dataset.columns && !dataset.columns.includes(col)) {
+        if (dataset && dataset.columns && !dataset.columns.includes(col) && !extraKeys.includes(col)) {
             warn(`${path}: columnFormats key "${col}" is not a column of dataset "${dataset.id}" (columns: ${dataset.columns.join(', ')}).`);
         }
         const spec = columnFormats[col];
@@ -209,7 +255,9 @@ function validateElement(
 
     const anyEl = el as any;
     const needsDataset = !registry.datasetlessTypes.includes(visualType);
-    const dataset: Dataset | undefined = anyEl.datasetId ? data.datasets?.[anyEl.datasetId] : undefined;
+    // Column checks need a known schema — a dataset with no columns (e.g. a
+    // remote dataset whose fetch failed) is treated as unknown.
+    const dataset: Dataset | undefined = withKnownColumns(anyEl.datasetId ? data.datasets?.[anyEl.datasetId] : undefined);
 
     if (needsDataset) {
         if (!anyEl.datasetId) {
@@ -234,14 +282,21 @@ function validateElement(
         }
     }
 
-    if (anyEl.columnFormats) validateColumnFormats(anyEl.columnFormats, dataset, desc);
-    if (anyEl.conditionalFormats) validateConditionalFormats(anyEl.conditionalFormats, dataset, desc);
+    // Formats apply to what the visual renders: with an `aggregate`, that is
+    // the aggregated dataset (group columns + aggregate outputs), not the base.
+    const viewDataset = aggregatedView(dataset, anyEl.aggregate);
+    if (anyEl.columnFormats) {
+        // Group-header aggregates are formatted by their output name.
+        const groupAggregateNames = viewDataset ? aggregateOutputNames(anyEl.groupAggregates, viewDataset) : [];
+        validateColumnFormats(anyEl.columnFormats, viewDataset, desc, groupAggregateNames);
+    }
+    if (anyEl.conditionalFormats) validateConditionalFormats(anyEl.conditionalFormats, viewDataset, desc);
 
     // Column-name references common across visuals
-    const columnProps = ['xColumn', 'yColumn', 'valueColumn', 'labelColumn', 'categoryColumn', 'groupBy', 'statusColumn', 'warningColumn'];
+    const columnProps = ['xColumn', 'yColumn', 'valueColumn', 'labelColumn', 'categoryColumn', 'groupBy', 'statusColumn', 'warningColumn', 'dateColumn', 'startColumn', 'endColumn', 'titleColumn'];
     // Note: when filter/aggregate is present the effective columns may differ
     // (aggregates emit renamed columns), so skip column checks in that case.
-    if (dataset && dataset.columns && !anyEl.aggregate) {
+    if (dataset && !anyEl.aggregate) {
         columnProps.forEach(prop => {
             const val = anyEl[prop];
             if (typeof val === 'string' && val.length > 0 && !dataset.columns.includes(val)) {
@@ -259,6 +314,47 @@ function validateElement(
                 });
             }
         });
+    }
+
+    // Calendar: mapping and view-config sanity checks
+    if (visualType === 'calendar') {
+        if (anyEl.dateColumn === undefined && anyEl.startColumn === undefined) {
+            warn(`${desc}: calendar needs a "dateColumn" (single date) or a "startColumn" (with optional "endColumn").`);
+        }
+        if (anyEl.dateColumn !== undefined && anyEl.startColumn !== undefined) {
+            warn(`${desc}: calendar has both "dateColumn" and "startColumn" — "dateColumn" wins and "startColumn"/"endColumn" are ignored.`);
+        }
+        if (anyEl.endColumn !== undefined && anyEl.startColumn === undefined) {
+            warn(`${desc}: calendar "endColumn" has no effect without "startColumn".`);
+        }
+        if (dataset && dataset.columns && dataset.dtypes && !anyEl.aggregate) {
+            ['dateColumn', 'startColumn', 'endColumn'].forEach(prop => {
+                const val = anyEl[prop];
+                if (typeof val === 'string' && dataset.columns.includes(val)) {
+                    const dtype = dataset.dtypes[dataset.columns.indexOf(val)];
+                    if (dtype !== 'date' && dtype !== 'datetime') {
+                        warn(`${desc}: ${prop} "${val}" has dtype "${dtype}" — values will be parsed as dates at runtime; declare the column as "date" or "datetime" for reliable behavior.`);
+                    }
+                }
+            });
+        }
+        if (anyEl.defaultView !== undefined && !['month', 'week', 'day'].includes(anyEl.defaultView)) {
+            warn(`${desc}: unknown defaultView "${anyEl.defaultView}" (expected "month", "week", or "day") — falling back to "month".`);
+        }
+        if (anyEl.defaultDate !== undefined && isNaN(new Date(anyEl.defaultDate).getTime())) {
+            warn(`${desc}: defaultDate "${anyEl.defaultDate}" is not a parseable date — falling back to today.`);
+        }
+        const sh = anyEl.dayStartHour;
+        const eh = anyEl.dayEndHour;
+        if (sh !== undefined && (typeof sh !== 'number' || sh < 0 || sh > 23)) {
+            warn(`${desc}: dayStartHour must be a number between 0 and 23 — the calendar clamps it.`);
+        }
+        if (eh !== undefined && (typeof eh !== 'number' || eh < 1 || eh > 24)) {
+            warn(`${desc}: dayEndHour must be a number between 1 and 24 — the calendar clamps it.`);
+        }
+        if (typeof sh === 'number' && typeof eh === 'number' && eh <= sh) {
+            warn(`${desc}: dayEndHour (${eh}) must be greater than dayStartHour (${sh}) — the calendar clamps it.`);
+        }
     }
 
     // Tabs container: validate children recursively
@@ -284,19 +380,53 @@ function validateElement(
 }
 
 /**
- * Validates derived dataset definitions (datasets with a "source").
+ * Validates derived dataset definitions (datasets with a "source") and
+ * remote dataset definitions (datasets with a "url").
+ * @param declarations The datasets as declared in the config. Resolved
+ * derived datasets no longer carry `source`/`filter`/`aggregate`, so those
+ * are read from here when given; columns still come from `data.datasets`.
  */
-function validateDatasets(data: ApplicationData): void {
-    const datasets = data.datasets || {};
+function validateDatasets(data: ApplicationData, declarations?: Record<string, Dataset>): void {
+    const resolved = data.datasets || {};
+    const datasets = declarations || resolved;
     for (const id in datasets) {
         const ds: any = datasets[id];
         if (ds.source) {
-            const sourceDs = datasets[ds.source];
+            const sourceDs = resolved[ds.source] ?? datasets[ds.source];
             if (!sourceDs) {
                 warn(`Dataset "${id}": source dataset "${ds.source}" not found.`);
             }
-            if (ds.filter) validateFilterExpression(ds.filter, sourceDs, `dataset "${id}".filter`);
-            if (ds.aggregate) validateAggregateSpec(ds.aggregate, sourceDs, `dataset "${id}".aggregate`);
+            const sourceSchema = withKnownColumns(sourceDs);
+            if (ds.filter) validateFilterExpression(ds.filter, sourceSchema, `dataset "${id}".filter`);
+            if (ds.aggregate) validateAggregateSpec(ds.aggregate, sourceSchema, `dataset "${id}".aggregate`);
+        }
+
+        if (ds.url !== undefined) {
+            if (typeof ds.url !== 'string' || ds.url.length === 0) {
+                warn(`Dataset "${id}": url must be a non-empty string.`);
+            }
+            if (ds.source) {
+                warn(`Dataset "${id}": declares both "url" and "source" — a dataset is either fetched or derived, not both. The url is used.`);
+            }
+            if (ds.responseType !== undefined && !['json', 'csv'].includes(ds.responseType)) {
+                warn(`Dataset "${id}": unknown responseType "${ds.responseType}" (expected "json" or "csv"). Defaulting to json.`);
+            }
+            if (ds.extract !== undefined && ds.responseType === 'csv') {
+                warn(`Dataset "${id}": "extract" only applies to JSON responses — ignored for csv.`);
+            }
+            if (ds.refreshInterval !== undefined && (typeof ds.refreshInterval !== 'number' || ds.refreshInterval < 0)) {
+                warn(`Dataset "${id}": refreshInterval must be a positive number of seconds (or 0 to fetch once).`);
+            }
+            if (ds.headers !== undefined
+                && (typeof ds.headers !== 'object' || Array.isArray(ds.headers)
+                    || Object.values(ds.headers).some(v => typeof v !== 'string'))) {
+                warn(`Dataset "${id}": headers must be an object of string values, e.g. { "Authorization": "Bearer ..." }.`);
+            }
+        } else {
+            const remoteOnly = ['extract', 'responseType', 'headers', 'refreshInterval'].filter(p => ds[p] !== undefined);
+            if (remoteOnly.length > 0) {
+                warn(`Dataset "${id}": ${remoteOnly.join(', ')} ${remoteOnly.length === 1 ? 'has' : 'have'} no effect without a "url".`);
+            }
         }
     }
 }
@@ -309,8 +439,11 @@ function validateDatasets(data: ApplicationData): void {
  * Warnings only — never throws and never blocks rendering.
  * @param data The parsed report config.
  * @param registry Known visual types and which of them need no dataset.
+ * @param options Optional extras — pass `declarations` (the datasets as
+ * declared, before derived datasets were resolved) so derived-dataset
+ * `filter`/`aggregate` definitions are validated.
  */
-export function validateAppData(data: ApplicationData, registry: ValidationRegistryInfo): void {
+export function validateAppData(data: ApplicationData, registry: ValidationRegistryInfo, options?: ValidationOptions): void {
     try {
         if (!data || typeof data !== 'object') {
             warn('Report data is empty or not an object.');
@@ -320,7 +453,7 @@ export function validateAppData(data: ApplicationData, registry: ValidationRegis
             warn('Report has no pages.');
         }
 
-        validateDatasets(data);
+        validateDatasets(data, options?.declarations);
 
         // Duplicate visual ids break anchors and view-state persistence.
         const idCounts = new Map<string, number>();

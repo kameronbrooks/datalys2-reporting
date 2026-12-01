@@ -20,6 +20,20 @@ function isFilterGroup(filter: FilterExpression): filter is FilterGroup {
     return Array.isArray(f.and) || Array.isArray(f.or) || f.not !== undefined;
 }
 
+/** Messages already logged — a filter is evaluated once per row, so each problem is reported once. */
+const warned = new Set<string>();
+
+function warnOnce(message: string): void {
+    if (warned.has(message)) return;
+    warned.add(message);
+    console.warn(`[datalys2] ${message}`);
+}
+
+/** Short description of a value's type for warnings. */
+function describeType(value: any): string {
+    return value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
+}
+
 /**
  * Returns a comparable primitive for a value: Dates become epoch millis,
  * everything else is returned as-is.
@@ -41,8 +55,9 @@ function coerceFilterValue(value: any, isDateColumn: boolean): any {
 
 /**
  * Evaluates a single condition against a cell value.
+ * @returns undefined when the condition is malformed and cannot be applied.
  */
-function evaluateCondition(cellValue: any, condition: FilterCondition, isDateColumn: boolean): boolean {
+function evaluateCondition(cellValue: any, condition: FilterCondition, isDateColumn: boolean): boolean | undefined {
     const op = condition.op;
 
     if (op === 'isNull') {
@@ -56,6 +71,10 @@ function evaluateCondition(cellValue: any, condition: FilterCondition, isDateCol
 
     if (op === 'in' || op === 'nin') {
         const rawList = condition.values ?? (Array.isArray(condition.value) ? condition.value : [condition.value]);
+        if (!Array.isArray(rawList)) {
+            warnOnce(`Filter on column "${condition.column}": "values" for op "${op}" must be an array (got ${describeType(rawList)}) — condition not applied.`);
+            return undefined;
+        }
         const list = rawList.map(v => comparable(coerceFilterValue(v, isDateColumn)));
         const found = list.some(v => v === cell);
         return op === 'in' ? found : !found;
@@ -88,7 +107,7 @@ function evaluateCondition(cellValue: any, condition: FilterCondition, isDateCol
         case 'lt': return cell !== null && cell !== undefined && cell < value;
         case 'lte': return cell !== null && cell !== undefined && cell <= value;
         default:
-            console.warn(`[datalys2] Unknown filter op "${op}" — condition treated as non-matching.`);
+            warnOnce(`Unknown filter op "${op}" — condition treated as non-matching.`);
             return false;
     }
 }
@@ -115,20 +134,51 @@ function isDateColumnFor(condition: FilterCondition, dataset: Dataset): boolean 
 }
 
 /**
+ * Evaluates a filter expression against a row.
+ * @returns true/false, or undefined when the expression is malformed and is
+ * to be skipped (as if it had not been written). A malformed expression is
+ * reported once with a console warning and never throws.
+ */
+export function evaluateFilter(row: any, filter: FilterExpression, dataset: Dataset): boolean | undefined {
+    if (filter === null || typeof filter !== 'object') {
+        warnOnce(`Filter expression must be an object (got ${describeType(filter)}) — skipped.`);
+        return undefined;
+    }
+    if (isFilterGroup(filter)) {
+        const key = filter.and ? 'and' : filter.or ? 'or' : undefined;
+        if (key) {
+            const list = filter[key];
+            if (!Array.isArray(list)) {
+                warnOnce(`Filter "${key}" must be an array (got ${describeType(list)}) — skipped.`);
+                return undefined;
+            }
+            const results = list
+                .map(f => evaluateFilter(row, f, dataset))
+                .filter(result => result !== undefined);
+            // Nothing left to apply (every member was malformed): skip the group.
+            if (list.length > 0 && results.length === 0) return undefined;
+            return key === 'and' ? results.every(result => result) : results.some(result => result);
+        }
+        if (filter.not) {
+            const result = evaluateFilter(row, filter.not, dataset);
+            return result === undefined ? undefined : !result;
+        }
+        return true;
+    }
+    const condition = filter as FilterCondition;
+    return evaluateCondition(getCell(row, condition, dataset), condition, isDateColumnFor(condition, dataset));
+}
+
+/**
  * Returns true when a row matches the filter expression.
+ * Malformed conditions (and malformed members of and/or/not groups) are
+ * skipped with a one-time console warning rather than throwing.
  * @param row A row in table (array) or records (object) format.
  * @param filter The filter expression.
  * @param dataset The dataset the row belongs to (for column/dtype lookup).
  */
 export function rowMatches(row: any, filter: FilterExpression, dataset: Dataset): boolean {
-    if (isFilterGroup(filter)) {
-        if (filter.and) return filter.and.every(f => rowMatches(row, f, dataset));
-        if (filter.or) return filter.or.some(f => rowMatches(row, f, dataset));
-        if (filter.not) return !rowMatches(row, filter.not, dataset);
-        return true;
-    }
-    const condition = filter as FilterCondition;
-    return evaluateCondition(getCell(row, condition, dataset), condition, isDateColumnFor(condition, dataset));
+    return evaluateFilter(row, filter, dataset) !== false;
 }
 
 /**

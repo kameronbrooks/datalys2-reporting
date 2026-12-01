@@ -26,14 +26,14 @@ export const TrendIndicator: React.FC<TrendIndicatorProps> = ({
         if (isPositive) {
             // Upward arrow for positive change
             Caret = (
-                <svg width="24" height="24" viewBox="0 0 24 24" fill={trendColor} style={{ marginRight: 2 }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill={trendColor} aria-hidden="true">
                     <path d="M7 14l5-5 5 5z" />
                 </svg>
             );
         } else {
             // Downward arrow for negative change
             Caret = (
-                <svg width="24" height="24" viewBox="0 0 24 24" fill={trendColor} style={{ marginRight: 2 }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill={trendColor} aria-hidden="true">
                     <path d="M7 10l5 5 5-5z" />
                 </svg>
             );
@@ -41,7 +41,7 @@ export const TrendIndicator: React.FC<TrendIndicatorProps> = ({
     }
 
     return (
-        <div className="dl2-kpi-trend" style={{ display: 'flex', alignItems: 'center', fontSize: '0.9em', color: trendColor, marginTop: 5 }}>
+        <div className="dl2-kpi-trend" style={{ color: trendColor }}>
             {Caret}
             {/* Display absolute percentage change with optional suffix */}
             <span>{Math.abs(change * 100).toFixed(1)}% {textSuffix && textSuffix}</span>

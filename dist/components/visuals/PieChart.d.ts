@@ -1,5 +1,6 @@
 import React from "react";
 import type { ReportVisual, ColorProperty } from "../../lib/types";
+import { ChartExportProps } from "./useChartExport";
 export interface PieChartDatum {
     id?: string;
     label: string;
@@ -21,7 +22,7 @@ export interface PieChartDatum {
  * @property {Partial<Record<"top" | "right" | "bottom" | "left", number>>} [chartMargin] - The margin around the chart area.
  * @property {string[]} [colors] - An array of colors to use for the pie slices.
  */
-export interface PieChartProps extends ReportVisual {
+export interface PieChartProps extends ReportVisual, ChartExportProps {
     categoryColumn?: string | number;
     valueColumn?: string | number;
     title?: string;

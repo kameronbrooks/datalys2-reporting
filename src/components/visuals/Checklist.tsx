@@ -9,7 +9,11 @@ import { formatValue, resolveColumnFormats, ColumnFormatsProp } from "../../lib/
 import { ConditionalFormat, evaluateConditionalFormats } from "../../lib/conditional-format-utility";
 import { toRecords } from "../../lib/dataset-utility";
 import { ContextMenu, ContextMenuItem } from "../ContextMenu";
+import { Dialog } from "../Dialog";
+import { activateOnKey } from "../../lib/focus-utility";
 import { VisualContainer } from "./VisualContainer";
+import { datasetLoadState } from "./dataset-load-state";
+import { classNames, numericColumnSet } from "./Table";
 
 /**
  * Task status, in urgency order (most urgent first). The checklist is
@@ -191,6 +195,11 @@ export const Checklist: React.FC<ChecklistProps> = ({
     const useStickyHeader = stickyHeader ?? (maxHeight !== undefined);
     const colFormats = useMemo(() => resolveColumnFormats(columnFormats), [columnFormats]);
 
+    // Bumped by "Reset view" so the save effect can tell a reset apart from
+    // a user change.
+    const [resetCount, setResetCount] = useState(0);
+    const handledResetRef = useRef(0);
+
     // Save view state on change (skipping the initial render so untouched
     // checklists leave no storage entries behind).
     const didMountRef = useRef(false);
@@ -199,13 +208,20 @@ export const Checklist: React.FC<ChecklistProps> = ({
             didMountRef.current = true;
             return;
         }
+        // A reset just cleared the saved state — don't write the defaults
+        // straight back. Nothing is saved until the user changes something.
+        if (handledResetRef.current !== resetCount) {
+            handledResetRef.current = resetCount;
+            return;
+        }
         if (!persistenceEnabled) return;
         saveVisualState(id!, { sortKeys, hiddenCols, hiddenStatuses } satisfies PersistedChecklistState);
-    }, [persistenceEnabled, id, sortKeys, hiddenCols, hiddenStatuses]);
+    }, [persistenceEnabled, id, sortKeys, hiddenCols, hiddenStatuses, resetCount]);
 
     /** Clears saved state and restores the config-defined defaults. */
     const resetViewState = () => {
         if (persistenceEnabled) clearVisualState(id!);
+        setResetCount(count => count + 1);
         setSortKeys(configDefaultSort());
         setHiddenCols(initialHiddenColumns || []);
         setHiddenStatuses(configHiddenStatuses());
@@ -252,6 +268,20 @@ export const Checklist: React.FC<ChecklistProps> = ({
         [allColumns, hiddenCols]
     );
 
+    /**
+     * Right-aligned data columns (same rule as the table). The status and
+     * due-date columns are never right-aligned.
+     */
+    const numericCols = useMemo(
+        () => numericColumnSet(
+            allColumns.filter(col => col !== statusColumn && col !== warningColumn),
+            dataset,
+            augmentedData,
+            colFormats
+        ),
+        [allColumns, statusColumn, warningColumn, dataset, augmentedData, colFormats]
+    );
+
     const renderCell = (val: any) =>
         val === null || val === undefined ? '' : (isDate(val) ? printDate(val, undefined, true) : String(val));
 
@@ -266,12 +296,18 @@ export const Checklist: React.FC<ChecklistProps> = ({
         return augmentedData.filter(row =>
             displayColumns.some(col => {
                 const val = row[col];
+                // Empty cells render blank, so they match nothing (not the
+                // text "null"/"undefined").
+                if (val === null || val === undefined) return false;
                 const stringVal = isDate(val) ? printDate(val, undefined, true) : String(val);
-                return stringVal.toLowerCase().includes(lowerTerm);
+                if (stringVal.toLowerCase().includes(lowerTerm)) return true;
+                // Also match the formatted text shown on screen.
+                const fmt = colFormats[col];
+                return fmt ? formatValue(val, fmt).toLowerCase().includes(lowerTerm) : false;
             })
             || STATUS_LABELS[statusOf(row)].toLowerCase().includes(lowerTerm)
         );
-    }, [augmentedData, searchTerm, displayColumns]);
+    }, [augmentedData, searchTerm, displayColumns, colFormats]);
 
     /** Chip-filtered and sorted rows — what the table body shows. */
     const processedData = useMemo(() => {
@@ -305,8 +341,24 @@ export const Checklist: React.FC<ChecklistProps> = ({
     }, [searchedData]);
     const progressPercent = searchedData.length > 0 ? (completedCount / searchedData.length) * 100 : 0;
 
-    const totalPages = Math.ceil(processedData.length / pageSize);
-    const paginatedData = processedData.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+    // Printing shows every row — paper has no "next page" button.
+    const printMode = !!ctx.printMode;
+    // A pageSize that is not a positive number falls back to the default (10).
+    const requestedPageSize = Number(pageSize);
+    const rowsPerPage = Number.isFinite(requestedPageSize) && requestedPageSize >= 1
+        ? Math.floor(requestedPageSize)
+        : 10;
+    const effectivePageSize = printMode ? Number.MAX_SAFE_INTEGER : rowsPerPage;
+    const totalPages = Math.max(1, Math.ceil(processedData.length / effectivePageSize));
+    // Clamp to the pages that exist: a search, a hidden column, or a data
+    // refresh can shrink the result set underneath the current page.
+    const effectivePage = printMode ? 1 : Math.min(Math.max(currentPage, 1), totalPages);
+    useEffect(() => {
+        // Keep the stored page in step with the clamped one (not while
+        // printing, so the on-screen page survives the print).
+        if (!printMode && currentPage !== effectivePage) setCurrentPage(effectivePage);
+    }, [printMode, currentPage, effectivePage]);
+    const paginatedData = processedData.slice((effectivePage - 1) * effectivePageSize, effectivePage * effectivePageSize);
 
     const toggleStatus = (status: ChecklistStatus) => {
         setCurrentPage(1);
@@ -370,11 +422,20 @@ export const Checklist: React.FC<ChecklistProps> = ({
 
     // Exports include a derived "Status" column (CSV keeps raw data values;
     // clipboard copy matches the formatted on-screen view).
-    const exportColumns = ['Status', ...displayColumns];
-    const exportRowsRaw = () => processedData.map(row => ({ Status: STATUS_LABELS[statusOf(row)], ...cleanRow(row) }));
+    // The derived column is headed "Status" unless a visible dataset column
+    // already uses that name; the derived label always wins over row data
+    // (e.g. a hidden column or a statusColumn literally named "Status").
+    let statusExportColumn = 'Status';
+    while (displayColumns.includes(statusExportColumn)) statusExportColumn = `Checklist ${statusExportColumn}`;
+    const exportColumns = [statusExportColumn, ...displayColumns];
+    const exportRowsRaw = () => processedData.map(row => ({
+        ...cleanRow(row),
+        [statusExportColumn]: STATUS_LABELS[statusOf(row)]
+    }));
     const exportRowsDisplay = () => processedData.map(row => {
-        const display: Record<string, string> = { Status: STATUS_LABELS[statusOf(row)] };
+        const display: Record<string, string> = {};
         displayColumns.forEach(col => { display[col] = cellText(row[col], col); });
+        display[statusExportColumn] = STATUS_LABELS[statusOf(row)];
         return display;
     });
 
@@ -475,8 +536,9 @@ export const Checklist: React.FC<ChecklistProps> = ({
         });
     };
 
-    if (!dataset) {
-        return <div style={{ padding: 10, color: 'var(--dl2-error)' }}>Dataset '{datasetId}' not found.</div>;
+    const loadState = datasetLoadState(ctx, datasetId);
+    if (loadState || !dataset) {
+        return loadState ?? <div className="dl2-chart-empty dl2-dataset-error">Dataset '{datasetId}' not found.</div>;
     }
 
     const sortIndicator = (col: string) => {
@@ -484,16 +546,28 @@ export const Checklist: React.FC<ChecklistProps> = ({
         if (index < 0) return null;
         const key = sortKeys[index];
         return (
-            <span style={{ marginLeft: 5 }}>
+            <span className="dl2-table-sort-indicator">
                 {key.direction === 'asc' ? '▲' : '▼'}
-                {sortKeys.length > 1 && <sup style={{ fontSize: '0.7em' }}>{index + 1}</sup>}
+                {sortKeys.length > 1 && <sup className="dl2-table-sort-order">{index + 1}</sup>}
             </span>
         );
     };
 
-    const thStyle: React.CSSProperties | undefined = useStickyHeader
-        ? { position: 'sticky', top: 0, zIndex: 1, backgroundColor: 'var(--dl2-bg-visual)' }
-        : undefined;
+    /** `aria-sort` of a header: the direction on the primary sort column, "none" on the others. */
+    const ariaSort = (sortKey: string): 'ascending' | 'descending' | 'none' | undefined => {
+        if (!sortable) return undefined;
+        if (sortKeys[0]?.key !== sortKey) return 'none';
+        return sortKeys[0].direction === 'asc' ? 'ascending' : 'descending';
+    };
+
+    /** Classes shared by a column's header and body cells. */
+    const columnClass = (col: string) => numericCols.has(col) ? 'dl2-table-cell--numeric' : undefined;
+
+    /** Header cell classes (sortKey = the key the header sorts by): sticky positioning, active sort. */
+    const headerStateClass = (sortKey: string) => classNames(
+        useStickyHeader && 'dl2-table-th--sticky',
+        sortKeys.some(k => k.key === sortKey) && 'dl2-table-th--sorted'
+    );
 
     const chipLabel: Record<ChecklistStatus, string> = STATUS_LABELS;
 
@@ -513,6 +587,7 @@ export const Checklist: React.FC<ChecklistProps> = ({
                     <input
                         type="text"
                         placeholder="Search tasks..."
+                        aria-label="Search this list"
                         className="dl2-table-search"
                         value={searchTerm}
                         onChange={(e) => {
@@ -521,7 +596,7 @@ export const Checklist: React.FC<ChecklistProps> = ({
                         }}
                     />
                 )}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto' }}>
+                <div className="dl2-table-controls-actions">
                     {allowColumnHiding && (
                         <button className="dl2-table-toolbar-btn" onClick={openColumnsMenu} title="Show or hide columns">
                             Columns ▾
@@ -532,7 +607,7 @@ export const Checklist: React.FC<ChecklistProps> = ({
                             Export
                         </button>
                     )}
-                    <div style={{ fontSize: '0.9em', color: 'var(--dl2-text-muted)', whiteSpace: 'nowrap' }}>
+                    <div className="dl2-table-count">
                         {completedCount} / {searchedData.length} Completed
                     </div>
                 </div>
@@ -546,6 +621,7 @@ export const Checklist: React.FC<ChecklistProps> = ({
                             <button
                                 className={`dl2-checklist-chip${hiddenStatuses.length === 0 ? ' active' : ''}`}
                                 title="Show all statuses"
+                                aria-pressed={hiddenStatuses.length === 0}
                                 onClick={() => { setHiddenStatuses([]); setCurrentPage(1); }}
                             >
                                 All ({searchedData.length})
@@ -555,6 +631,7 @@ export const Checklist: React.FC<ChecklistProps> = ({
                                     key={status}
                                     className={`dl2-checklist-chip ${status}${!hiddenStatuses.includes(status) ? ' active' : ''}`}
                                     title={`Click to ${hiddenStatuses.includes(status) ? 'show' : 'hide'} ${chipLabel[status].toLowerCase()} tasks`}
+                                    aria-pressed={!hiddenStatuses.includes(status)}
                                     onClick={() => toggleStatus(status)}
                                 >
                                     {chipLabel[status]} ({statusCounts[status]})
@@ -581,8 +658,11 @@ export const Checklist: React.FC<ChecklistProps> = ({
                     <thead>
                         <tr>
                             <th
-                                style={{ ...thStyle, width: '70px' }}
+                                className={classNames('dl2-checklist-status-col', headerStateClass(STATUS_KEY))}
+                                tabIndex={sortable || contextMenu ? 0 : undefined}
+                                aria-sort={ariaSort(STATUS_KEY)}
                                 onClick={(e) => handleSort(STATUS_KEY, e.shiftKey)}
+                                onKeyDown={sortable ? activateOnKey((e: React.KeyboardEvent) => handleSort(STATUS_KEY, e.shiftKey)) : undefined}
                                 onContextMenu={(e) => openHeaderMenu(e, 'Status', true)}
                                 title={sortable ? 'Click to sort by urgency · Right-click for options' : undefined}
                             >
@@ -592,9 +672,12 @@ export const Checklist: React.FC<ChecklistProps> = ({
                             {displayColumns.map(col => (
                                 <th
                                     key={col}
+                                    className={classNames(columnClass(col), headerStateClass(col))}
+                                    tabIndex={sortable || contextMenu ? 0 : undefined}
+                                    aria-sort={ariaSort(col)}
                                     onClick={(e) => handleSort(col, e.shiftKey)}
+                                    onKeyDown={sortable ? activateOnKey((e: React.KeyboardEvent) => handleSort(col, e.shiftKey)) : undefined}
                                     onContextMenu={(e) => openHeaderMenu(e, col)}
-                                    style={thStyle}
                                     title={sortable ? 'Click to sort · Shift+click for multi-sort · Right-click for options' : undefined}
                                 >
                                     {col}
@@ -619,17 +702,20 @@ export const Checklist: React.FC<ChecklistProps> = ({
                                     className={rowClasses}
                                     style={cf?.row?.style as React.CSSProperties | undefined}
                                     onDoubleClick={rowOpenEnabled ? () => openRowDetails(row) : undefined}
-                                    title={rowOpenEnabled ? 'Double-click to open details' : undefined}
+                                    tabIndex={rowOpenEnabled ? 0 : undefined}
+                                    onKeyDown={rowOpenEnabled ? activateOnKey(() => openRowDetails(row)) : undefined}
+                                    title={rowOpenEnabled ? 'Double-click or press Enter to open details' : undefined}
                                 >
                                     <td
-                                        style={{ textAlign: 'center' }}
+                                        className="dl2-checklist-status-col"
                                         onContextMenu={(e) => openCellMenu(e, row, null)}
                                     >
                                         <input
                                             type="checkbox"
                                             checked={status === 'complete'}
                                             readOnly
-                                            style={{ cursor: 'default' }}
+                                            // Read-only: shown, but not a stop on the way through the list.
+                                            tabIndex={-1}
                                             aria-label={STATUS_LABELS[status]}
                                         />
                                     </td>
@@ -638,10 +724,11 @@ export const Checklist: React.FC<ChecklistProps> = ({
                                         return (
                                             <td
                                                 key={col}
-                                                className={[
-                                                    col === warningColumn ? 'dl2-checklist-date' : '',
-                                                    cellCf?.className || ''
-                                                ].filter(Boolean).join(' ') || undefined}
+                                                className={classNames(
+                                                    columnClass(col),
+                                                    col === warningColumn && 'dl2-checklist-date',
+                                                    cellCf?.className
+                                                )}
                                                 style={cellCf?.style as React.CSSProperties | undefined}
                                                 onContextMenu={(e) => openCellMenu(e, row, col)}
                                             >
@@ -660,7 +747,7 @@ export const Checklist: React.FC<ChecklistProps> = ({
                         })}
                         {paginatedData.length === 0 && (
                             <tr>
-                                <td colSpan={displayColumns.length + 1} style={{ textAlign: 'center', padding: 20 }}>
+                                <td colSpan={displayColumns.length + 1} className="dl2-table-empty">
                                     No tasks found
                                 </td>
                             </tr>
@@ -671,21 +758,21 @@ export const Checklist: React.FC<ChecklistProps> = ({
 
             {/* Pagination Controls */}
             {totalPages > 1 && (
-                <div className="dl2-table-pagination" style={{ marginTop: 10, justifyContent: 'center' }}>
+                <div className="dl2-table-pagination">
                     <button
-                        onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                        disabled={currentPage === 1}
+                        onClick={() => setCurrentPage(Math.max(1, effectivePage - 1))}
+                        disabled={effectivePage === 1}
                     >
                         Previous
                     </button>
 
-                    <span style={{ margin: '0 10px' }}>
-                        Page {currentPage} of {totalPages}
+                    <span className="dl2-table-page-status">
+                        Page {effectivePage} of {totalPages}
                     </span>
 
                     <button
-                        onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                        disabled={currentPage === totalPages}
+                        onClick={() => setCurrentPage(Math.min(totalPages, effectivePage + 1))}
+                        disabled={effectivePage === totalPages}
                     >
                         Next
                     </button>
@@ -702,30 +789,26 @@ export const Checklist: React.FC<ChecklistProps> = ({
 
             {/* Built-in row detail modal (used when no rowModalId is configured) */}
             {detailRow && (
-                <div className="dl2-modal-overlay" onClick={() => setDetailRow(null)}>
-                    <div className="dl2-modal-content dl2-row-detail-modal" onClick={(e) => e.stopPropagation()}>
-                        <div className="dl2-modal-header">
-                            <h2>{rowModalTitle || 'Details'}</h2>
-                            <button className="dl2-modal-close-btn" onClick={() => setDetailRow(null)}>&times;</button>
-                        </div>
-                        <div className="dl2-modal-body">
-                            <table className="dl2-table dl2-row-detail-table">
-                                <tbody>
-                                    <tr>
-                                        <th>Status</th>
-                                        <td>{STATUS_LABELS[statusOf(detailRow)]}</td>
-                                    </tr>
-                                    {(rowModalColumns && rowModalColumns.length > 0 ? rowModalColumns : displayColumns).map(col => (
-                                        <tr key={col}>
-                                            <th>{col}</th>
-                                            <td>{cellText(detailRow[col], col)}</td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-                </div>
+                <Dialog
+                    title={rowModalTitle || 'Details'}
+                    className="dl2-row-detail-modal"
+                    onClose={() => setDetailRow(null)}
+                >
+                    <table className="dl2-table dl2-row-detail-table">
+                        <tbody>
+                            <tr>
+                                <th scope="row">Status</th>
+                                <td>{STATUS_LABELS[statusOf(detailRow)]}</td>
+                            </tr>
+                            {(rowModalColumns && rowModalColumns.length > 0 ? rowModalColumns : displayColumns).map(col => (
+                                <tr key={col}>
+                                    <th scope="row">{col}</th>
+                                    <td>{cellText(detailRow[col], col)}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </Dialog>
             )}
         </VisualContainer>
     );

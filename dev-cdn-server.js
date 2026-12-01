@@ -48,7 +48,10 @@ const server = http.createServer((req, res) => {
         });
     } else {
         // Serve any other file from root if it exists
-        const safePath = path.normalize(req.url).replace(/^(\.\.[\/\\])+/, '');
+        // Decode the path (file names with spaces arrive as %20) and drop any query string.
+        let requestPath = req.url.split('?')[0];
+        try { requestPath = decodeURIComponent(requestPath); } catch (e) { /* keep the raw path */ }
+        const safePath = path.normalize(requestPath).replace(/^(\.\.[\/\\])+/, '');
         const localPath = path.join(__dirname, safePath === '/' ? 'index.html' : safePath);
         
         fs.readFile(localPath, (err, data) => {

@@ -18,6 +18,10 @@ export interface ContextMenuProps {
 }
 /**
  * Generic fixed-position context menu. Clamps itself to the viewport and
- * closes on outside pointer-down, Escape, scroll, or resize.
+ * closes on outside pointer-down, Escape, Tab, page scroll, or resize.
+ *
+ * Keyboard: Up/Down (wrapping), Home and End move between the items, skipping
+ * separators and disabled items; Enter or Space runs the focused item. Focus
+ * returns to where it was when the menu closes.
  */
 export declare const ContextMenu: React.FC<ContextMenuProps>;
