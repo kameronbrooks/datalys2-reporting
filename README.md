@@ -30,7 +30,7 @@ A report is a single HTML file: two asset tags, a `<div id="root">`, and a JSON 
 <head>
     <meta charset="UTF-8">
     <title>My Report</title>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/datalys2-reports@0.5.0/dist/dl2-style.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/datalys2-reports@0.6.0/dist/dl2-style.css">
 </head>
 <body>
     <div id="root"></div>
@@ -42,12 +42,12 @@ A report is a single HTML file: two asset tags, a `<div id="root">`, and a JSON 
     }
     </script>
 
-    <script src="https://cdn.jsdelivr.net/npm/datalys2-reports@0.5.0/dist/datalys2-reports.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/datalys2-reports@0.6.0/dist/datalys2-reports.min.js"></script>
 </body>
 </html>
 ```
 
-Pin the version as above so a published report keeps rendering the way you built it. Swap `@0.5.0` for `@latest` to always track the newest release.
+Pin the version as above so a published report keeps rendering the way you built it. Swap `@0.6.0` for `@latest` to always track the newest release.
 
 ### Installing from npm
 

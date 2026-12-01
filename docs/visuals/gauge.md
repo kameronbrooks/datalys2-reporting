@@ -55,7 +55,7 @@ A complete `report-data` document with one gauge:
 | `rowIndex` | `number` | `0` | Row to read the value from. Negative values count from the end (`-1` = last row — handy for "latest value" datasets). |
 | `minValue` | `number` | `0` | Scale minimum. |
 | `maxValue` | `number` | `100` | Scale maximum. Values outside `[minValue, maxValue]` are clamped. |
-| `title` | `string` | — | Title centered above the gauge. |
+| `title` | `string` | — | Title above the gauge, left-aligned like every other visual's. |
 | `description` | `string` | — | Description text below the title. |
 | `width` | `number` | `360` | Initial width in pixels; the gauge resizes responsively. |
 | `height` | `number` | `240` | Height in pixels. |
@@ -64,17 +64,17 @@ A complete `report-data` document with one gauge:
 | `endAngle` | `number` | `1.5708` (π/2) | End angle in radians. The default π/2 is 3 o'clock, giving a half-circle gauge. |
 | `ranges` | `GaugeRange[]` | — | Colored range bands (see below). When set, the bands replace the track and value arc. |
 | `trackColor` | `string` | `"var(--dl2-border-table)"` | Background track color (drawn at 25% opacity) when no ranges are defined. |
-| `valueColor` | `string` | active range color, else palette, else `"#4c9aff"` | Color of the value arc (no-ranges mode) and of the center value text. |
+| `valueColor` | `string` | first `colors` entry, else the first theme series color (`--dl2-series-1`) | Color of the value arc (no-ranges mode). When set, it also colors the center text (value, unit and range label); unset, the center value is in the main text color and the unit and range label in the secondary text color. |
 | `needleColor` | `string` | `"var(--dl2-text-main)"` | Needle and hub color. |
 | `showNeedle` | `boolean` | `true` | Show the needle. |
 | `showValue` | `boolean` | `true` | Show the formatted value (plus `unit` and active range label) near the center. |
-| `showLegend` | `boolean` | `false` | Show a legend of the ranges below the gauge (only when `ranges` is set). The active range is highlighted. |
-| `showMinMax` | `boolean` | `true` | Show formatted min/max labels at the arc ends. |
+| `showLegend` | `boolean` | `false` | Show a legend of the ranges below the gauge (only when `ranges` is set): a centered, wrapping row of color keys, each with the band's label and extent, in the same style as the other charts' legends. The band the value falls in is emphasized (heavier text in the main text color). |
+| `showMinMax` | `boolean` | `true` | Show formatted min/max labels at the arc ends, in the same small text style as chart axis ticks. |
 | `format` | `"number" \| "currency" \| "percent"` | `"number"` | Value display format. `percent` multiplies by 100, so store fractions (0-1). |
 | `roundingPrecision` | `number` | `1` | Maximum decimal places for the formatted value. |
 | `currencySymbol` | `string` | `"$"` | Symbol prefix used when `format` is `"currency"`. |
 | `unit` | `string` | — | Unit text displayed under the value. |
-| `colors` | `string \| string[]` | — | Palette used for range bands without an explicit `color`, and as the value-arc fallback. Accepts an array or a D3 scheme/interpolator name. |
+| `colors` | `string \| string[]` | — | Palette used for range bands without an explicit `color`, and as the value-arc fallback. Accepts an array or a D3 scheme/interpolator name. Palette colors are assigned to the ranges in the order the ranges are written in `ranges`. |
 | `chartMargin` | `object` | `{ "top": 20, "right": 20, "bottom": 20, "left": 20 }` | Partial override of the chart margins. |
 | `filter` / `aggregate` | `object` | — | Per-visual data transforms. See [Filtering & Aggregation](../filtering-and-aggregation.md). |
 | `padding`, `margin`, `border`, `shadow`, `flex` | — | — | Common container styling. See [Pages & Layouts](../pages-and-layouts.md). |
@@ -197,7 +197,7 @@ With `format: "percent"` the data must be a fraction; a stored `0.85` displays a
 
 **Wider sweep with palette-colored bands**
 
-A 270° gauge (−3π/4 to 3π/4). The bands have no explicit colors, so they take consecutive colors from the `colors` palette:
+A 270° gauge (−3π/4 to 3π/4). The dial is sized so the whole sweep fits inside the visual. The bands have no explicit colors, so they take consecutive colors from the `colors` palette in the order they are written — here Freezing is blue, Comfortable green, and Hot red:
 
 ```json
 {
@@ -224,11 +224,12 @@ A 270° gauge (−3π/4 to 3π/4). The bands have no explicit colors, so they ta
 
 - **The needle is clamped, the text is not.** A value outside `[minValue, maxValue]` pins the needle (and value arc) at the end of the scale, but the center text and tooltip still display the actual value — so an over-range value is visible as, say, `120` on a 0-100 gauge.
 - **Ranges replace the value arc.** With `ranges` set, the gauge draws only the bands and the needle — there is no separate filled value arc, so keep `showNeedle: true` (or rely on the center text/legend) or the value has no visual indicator.
-- **Angles are radians**, measured from 12 o'clock, clockwise positive. Useful values: `-1.5708`/`1.5708` (default half circle), `-2.35619`/`2.35619` (270°), `-3.14159`/`3.14159` (full circle).
+- **Angles are radians**, measured from 12 o'clock, clockwise positive. Useful values: `-1.5708`/`1.5708` (default half circle), `-2.35619`/`2.35619` (270°), `-3.14159`/`3.14159` (full circle). Sweeps wider than a half circle are scaled to fit inside the visual's `width` and `height`.
 - **Percent means fraction.** `format: "percent"` multiplies by 100. This also applies to the min/max labels, so use `minValue: 0, maxValue: 1`.
-- The active range's `label` appears under the center value, and its `color` becomes the value text color when `valueColor` is not set.
+- The active range's `label` appears under the center value. The center text stays in the theme's text colors — the band under the needle carries the range color. Set `valueColor` if you want the text colored.
 - Overlapping ranges: the value is attributed to the containing range with the greatest `from` (tightest fit first on ties).
-- If the referenced cell is missing or not numeric, the gauge renders "No data available." — check `valueColumn`/`rowIndex` and the dataset `format`.
+- If the referenced cell is missing (`null` or blank) or not numeric, the gauge renders "No data available." — a missing value is never shown as 0. Check `valueColumn`/`rowIndex` and the dataset `format`. A `valueColumn` name the dataset does not have is also reported once in the console.
+- Negative currency values print with the minus sign before the symbol (`-$5`).
 - For `"list"`-format datasets each row **is** the value, so `valueColumn` is ignored.
 - A subtle background is drawn behind the center text whenever the needle points near 12 o'clock, keeping the value readable.
 - The needle animation runs once per page load, starting at `minValue` (not 0).

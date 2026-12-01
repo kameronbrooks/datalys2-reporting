@@ -2,7 +2,9 @@
 
 A report is a set of **pages** (one tab per page), and each page is a vertical stack of **rows**. Every row is a layout — a flex row, flex column, or CSS grid — whose children are visuals, other layouts, or modal trigger buttons. Layouts nest to any depth, so a row can contain a column that contains a grid, and so on.
 
-Since 0.3.0, spacing is owned by layouts: children are separated by the layout's `gap` (default 10px), visuals default to `margin: 0`, and `flex: 0` is respected (it keeps an element at its natural size instead of stretching).
+Since 0.3.0, spacing is owned by layouts: children are separated by the layout's `gap`, visuals default to `margin: 0`, and `flex: 0` is respected (it keeps an element at its natural size instead of stretching). The default gap is the theme's `--dl2-layout-gap` (16px), and the same distance separates consecutive rows of a page.
+
+Every visual sits on a **card**: a surface with rounded corners and a soft shadow, with the theme's card padding (`--dl2-card-padding`, 16px) inside it. The card comes from the stylesheet, not from the config — you get it without setting `border` or `shadow`. The two exceptions are the [tabs](visuals/tabs.md) visual (a group of cards, not a card) and the [link](visuals/link.md) visual. To change the card look for a whole report (corner radius, padding, shadow, gap), override the theme variables — see [Theming](theming.md).
 
 ## Minimal example
 
@@ -48,7 +50,7 @@ Entries in `rows` are always treated as layouts — you may omit `"type": "layou
 |----------|------|---------|-------------|
 | `direction` | `"row"` \| `"column"` \| `"grid"` | `"row"` | How children flow: horizontal flex, vertical flex, or CSS grid. |
 | `children` | array | — | The child elements: visuals, nested layouts, or modal triggers. Required (the validator warns on empty layouts). |
-| `gap` | number \| string | `10` (px) | Space between children, all directions. A number is pixels; a string is any CSS gap value (e.g. `"1rem"`, `"20px 10px"`). |
+| `gap` | number \| string | theme layout gap (`16px`) | Space between children, all directions. A number is pixels; a string is any CSS gap value (e.g. `"1rem"`, `"20px 10px"`). Unset, the layout uses the theme's `--dl2-layout-gap`. |
 | `wrap` | boolean | `false` | Row/column only: allow children to wrap onto multiple lines when space runs out. |
 | `align` | string | — | Row/column only: CSS `align-items` (`"center"`, `"stretch"`, `"flex-start"`, ...). |
 | `justify` | string | — | Row/column only: CSS `justify-content` (`"center"`, `"space-between"`, ...). |
@@ -56,7 +58,7 @@ Entries in `rows` are always treated as layouts — you may omit `"type": "layou
 | `minChildWidth` | number \| string | — | Grid only: makes the grid **responsive**. Columns become `repeat(auto-fit, minmax(minChildWidth, 1fr))` instead of a fixed count — as many columns as fit, each at least this wide. A number is pixels. Overrides `columns`. |
 | `title` | string | — | Optional heading rendered **above** the layout's content, in all directions (it does not participate in the flex/grid flow). |
 
-Layouts also accept the common element properties below (for layouts, `padding` and `margin` default to `0`).
+Layouts also accept the common element properties below. For layouts, `padding` defaults to `0` and there is no card surface. `margin` is unset by default: nested layouts have none, and consecutive rows of a page (and of a modal) are separated by the theme's layout gap, while a row with a `title` is set off by the space above its title. An explicit `margin` on a row is applied instead of the automatic spacing (on a row with a `title`, it applies to the content under the title). A layout with `border` or `shadow` is drawn as a box with the card corner radius.
 
 ## Common element properties (all elements)
 
@@ -66,10 +68,10 @@ Every element in a layout tree — layouts and visuals alike — supports these:
 |----------|------|---------|-------------|
 | `type` | string | — | The element type: `"layout"`, `"modal"`, or a visual type key (`"table"`, `"kpi"`, `"pie"`, `"tabs"`, ...). See [How element types are resolved](#how-element-types-are-resolved). |
 | `id` | string | — | Visuals only: a unique id that makes the visual a navigation anchor ([Links & Navigation](links-and-navigation.md)) and enables [persistent view state](persistent-view-state.md). The validator warns on duplicates. |
-| `padding` | number | `10` (visuals), `0` (layouts) | Inner padding in pixels. `0` is honored. |
+| `padding` | number | theme card padding, `16px` (visuals); `0` (layouts) | Inner padding in pixels. `0` is honored. Unset, a visual uses the theme's `--dl2-card-padding`. |
 | `margin` | number | `0` | Outer margin in pixels. Spacing between siblings should normally come from the parent layout's `gap` instead. |
 | `border` | boolean \| string | off | `true` renders the standard theme border (`1px solid` in the theme's border color); a string is applied verbatim as the CSS `border` value, e.g. `"2px dashed #f59e0b"`. |
-| `shadow` | boolean \| string | off | `true` renders the standard theme drop shadow; a string is applied verbatim as the CSS `box-shadow` value. |
+| `shadow` | boolean \| string | card shadow (visuals); none (layouts) | Unset, a visual keeps the soft shadow every card has. `true` renders the theme's deeper "raised" shadow; a string is applied verbatim as the CSS `box-shadow` value, so `"none"` makes one card flat. |
 | `flex` | number | `1` | Flex grow factor relative to siblings. `flex: 0` keeps the element at its **natural size** (it does not stretch). Higher numbers take proportionally more space. |
 | `modalId` | string | — | Id of a global modal to open from this element: an expand icon appears in the element's top-right corner on hover. See [Modals](modals.md). |
 | `filter` | FilterExpression | — | Visuals only: a client-side filter over this visual's view of its dataset. Other visuals sharing the `datasetId` are unaffected. See [Filtering & Aggregation](filtering-and-aggregation.md). |
@@ -90,7 +92,7 @@ The preferred key is `type`. For backward compatibility, older conventions still
 
 **KPI row**
 
-Four KPIs sharing a row equally. `border` gives each card the standard theme border; the default `gap: 10` separates them:
+Four KPIs sharing a row equally. `border` adds the standard theme border to each card; the default gap (16px) separates them:
 
 ```json
 {
@@ -279,9 +281,10 @@ Both of these render as layouts — the first through the `children` fallback, t
 
 ## Tips & gotchas
 
-- Spacing comes from the layout's `gap` (default 10px), not from element margins. If spacing looks doubled, check for explicit `margin` values left over from pre-0.3.0 configs.
+- Spacing comes from the layout's `gap` (default 16px, the theme's `--dl2-layout-gap`), not from element margins. If spacing looks doubled, check for explicit `margin` values left over from pre-0.3.0 configs.
+- Rows of a page do not touch: consecutive rows are separated by the same layout gap (they were flush before 0.6.0). You do not need a `margin` on rows to space them.
 - `flex: 0` is meaningful: the element keeps its natural size. Pre-0.3.0 it was silently coerced to `1`; if an old config relied on that, set `flex: 1` explicitly. Likewise `padding: 0` and `margin: 0` are honored, not replaced by defaults.
-- `border` and `shadow` accept `true` for the standard theme style or a CSS string for custom styling (`"border": "2px dashed #f59e0b"`, `"shadow": "0 4px 12px rgba(0,0,0,0.25)"`). Prefer `true` when you want the consistent theme look across light and dark modes.
+- `border` and `shadow` accept `true` for the standard theme style or a CSS string for custom styling (`"border": "2px dashed #f59e0b"`, `"shadow": "0 4px 12px rgba(0,0,0,0.25)"`). Prefer `true` when you want the consistent theme look across light and dark modes. Visuals already have a soft card shadow, so `"shadow": true` means "raise this card above its neighbours" and `"shadow": "none"` flattens one card; to change every card at once, set `--dl2-elevation-card` instead ([Theming](theming.md)). The string forms and `flex` apply to layouts and to every visual; the one exception is the [link](visuals/link.md) visual, which has no border or shadow.
 - `wrap`, `align`, and `justify` only apply to `row`/`column` directions; `columns` and `minChildWidth` only apply to `grid`. In a grid, children's `flex` values have no effect — every cell is sized by the grid template.
 - A layout `title` renders above the content in all directions and does not consume a grid cell or flex slot.
 - The validator warns about layouts with no children, unknown `direction` values (anything other than `row`, `column`, `grid`), pages with no rows, unknown visual types, and duplicate visual `id`s — watch the console for `[datalys2]` messages while authoring. See [Validation](validation.md).

@@ -41,7 +41,7 @@ export interface CalendarProps extends ReportVisual {
     maxHeight?: number;
     /** Note shown when the dataset yields no valid events. Default "No events." */
     emptyLabel?: string;
-    /** Category palette: scheme name, single color, or color array. Default tableau10. */
+    /** Category palette: scheme name, single color, or color array. Default: the theme's series colors. */
     color?: ColorProperty;
     /** Show the category legend. Default: true when `categoryColumn` is set. */
     showLegend?: boolean;

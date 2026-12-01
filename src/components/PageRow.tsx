@@ -3,6 +3,7 @@ import { Layout, LayoutElement, ReportModal } from "../lib/types"
 import { Visual } from "./component-registry";
 import { AppContext } from "./context/AppContext";
 import { resolveElementKind } from "../lib/element-utility";
+import { resolveBorder, resolveShadow } from "./visuals/VisualContainer";
 
 export interface PageRowProps {
     layout: Layout;
@@ -11,7 +12,12 @@ export interface PageRowProps {
 export const PageRow: React.FC<PageRowProps> = ({layout}) => {
     const { openModal } = useContext(AppContext);
 
+    // A malformed row entry (null, a string, ...) renders nothing instead of
+    // throwing.
+    if (!layout || typeof layout !== 'object') return null;
+
     const renderChild = (child: LayoutElement, index: number) => {
+        if (!child || typeof child !== 'object') return null;
         const resolved = resolveElementKind(child);
         let component;
 
@@ -44,20 +50,29 @@ export const PageRow: React.FC<PageRowProps> = ({layout}) => {
         const needsModalTrigger = child.modalId && resolved.kind !== 'modal';
 
         if (needsModalTrigger || anchorId) {
+            // The wrapper takes the child's place in the row, so it must size
+            // like the child would: a link defaults to its natural width
+            // (flex 0), every other visual to an equal share (flex 1). A
+            // natural-size wrapper keeps the automatic min-width — with
+            // min-width 0 it would collapse to nothing.
+            const defaultFlex = resolved.kind === 'visual' && resolved.visualType === 'link' ? '0 0 auto' : 1;
+            const wrapperFlex = child.flex ?? defaultFlex;
             return (
                 <div
                     key={index}
                     id={anchorId}
                     className="dl2-element-wrapper"
-                    style={{ flex: child.flex ?? 1, display: 'flex', minWidth: 0 }}
+                    style={{ flex: wrapperFlex, display: 'flex', minWidth: wrapperFlex === 0 || wrapperFlex === '0 0 auto' ? undefined : 0 }}
                 >
                     {needsModalTrigger && (
                         <button
+                            type="button"
                             className="dl2-modal-icon-trigger"
                             onClick={() => openModal(child.modalId!)}
                             title="View Details"
+                            aria-label="View details"
                         >
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                 <polyline points="15 3 21 3 21 9"></polyline>
                                 <polyline points="9 21 3 21 3 15"></polyline>
                                 <line x1="21" y1="3" x2="14" y2="10"></line>
@@ -93,17 +108,20 @@ export const PageRow: React.FC<PageRowProps> = ({layout}) => {
         flexWrap: !isGrid && layout.wrap ? 'wrap' : undefined,
         alignItems: !isGrid ? layout.align : undefined,
         justifyContent: !isGrid ? layout.justify : undefined,
-        gap: layout.gap ?? '10px',
+        gap: layout.gap ?? 'var(--dl2-layout-gap, 16px)',
         flex: layout.flex ?? 1,
         padding: layout.padding ?? 0,
-        margin: layout.margin ?? 0,
-        border: typeof layout.border === 'string' ? layout.border : (layout.border ? "1px solid var(--dl2-border-main)" : undefined),
-        boxShadow: typeof layout.shadow === 'string' ? layout.shadow : (layout.shadow ? "2px 2px 5px var(--dl2-shadow)" : undefined),
+        // Unset, the stylesheet spaces consecutive rows of a page.
+        margin: layout.margin,
+        border: resolveBorder(layout.border),
+        boxShadow: resolveShadow(layout.shadow),
+        // A layout drawn as a box (border or shadow) gets the same corners as a card.
+        borderRadius: layout.border || layout.shadow ? 'var(--dl2-radius-card, 10px)' : undefined,
     };
 
     const content = (
         <div className="dl2-page-row" style={contentStyle}>
-            {layout.children.map((child, index) => (
+            {(Array.isArray(layout.children) ? layout.children : []).map((child, index) => (
                 renderChild(child, index)
             ))}
         </div>

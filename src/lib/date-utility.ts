@@ -3,11 +3,30 @@
  */
 
 /**
- * Creates a Date object from an ISO string
+ * ISO-like date-time with no zone designator: "2026-02-01T14:30",
+ * "2026-02-01 14:30:00", "2026-02-01T14:30:00.123".
+ */
+const ZONELESS_DATETIME = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/;
+
+/**
+ * Creates a Date object from an ISO string.
+ *
+ * Date-time strings without a zone designator are read as UTC (the Date
+ * constructor would read them as local time, shifting them by the viewer's
+ * UTC offset — the library prints and buckets dates in UTC). Date-only
+ * strings already parse as UTC, and strings carrying `Z` or an offset keep
+ * their meaning.
  * @param isoString The ISO date string
  * @returns A Date object
  */
 export function fromISOString(isoString: string): Date {
+    const match = typeof isoString === 'string' ? ZONELESS_DATETIME.exec(isoString.trim()) : null;
+    if (match) {
+        const [, year, month, day, hours, minutes, seconds, fraction] = match;
+        const millis = (fraction ?? '').slice(0, 3).padEnd(3, '0');
+        const utc = new Date(`${year}-${month}-${day}T${hours}:${minutes}:${seconds ?? '00'}.${millis}Z`);
+        if (!isNaN(utc.getTime())) return utc;
+    }
     return new Date(isoString);
 }
 
@@ -57,10 +76,12 @@ export function isDate(value: any): value is Date {
  * ss - 2-digit second (00-59)
  * @param date The Date object to format
  * @param format The format string
- * @param useUTC If true, formats in UTC time; otherwise uses local time (default: false)
+ * @param useUTC If true (default), formats in UTC time — dataset dates are
+ * parsed as UTC, so local time would shift them by the viewer's offset.
+ * Pass false to format in local time.
  * @returns The formatted date string
  */
-export function formatDate(date: Date, format: string, useUTC: boolean = false): string {
+export function formatDate(date: Date, format: string, useUTC: boolean = true): string {
     const pad = (num: number, size: number) => {
         let s = num.toString();
         while (s.length < size) s = "0" + s;
@@ -84,10 +105,10 @@ export function formatDate(date: Date, format: string, useUTC: boolean = false):
  * A wrapper to print a date as a datetime string in the specified format.
  * @param date 
  * @param format 
- * @param useUTC If true, formats in UTC time; otherwise uses local time (default: false)
- * @returns 
+ * @param useUTC If true (default), formats in UTC time; pass false for local time
+ * @returns
  */
-export function printDatetime(date: Date, format: string = 'YYYY-MM-DD hh:mm:ss', useUTC: boolean = false): string {
+export function printDatetime(date: Date, format: string = 'YYYY-MM-DD hh:mm:ss', useUTC: boolean = true): string {
     return formatDate(date, format, useUTC);
 }
 
@@ -95,10 +116,10 @@ export function printDatetime(date: Date, format: string = 'YYYY-MM-DD hh:mm:ss'
  * A wrapper to print a date as a short date string in the specified format.
  * @param date
  * @param format
- * @param useUTC If true, formats in UTC time; otherwise uses local time (default: false)
+ * @param useUTC If true (default), formats in UTC time; pass false for local time
  * @returns
  */
-export function printDate(date: Date, format: string = 'YYYY-MM-DD', useUTC: boolean = false): string {
+export function printDate(date: Date, format: string = 'YYYY-MM-DD', useUTC: boolean = true): string {
     return formatDate(date, format, useUTC);
 }
 

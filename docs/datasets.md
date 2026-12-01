@@ -111,12 +111,12 @@ Datasets come in four data formats, can carry per-column data types (`dtypes`) t
 For every column whose dtype is `date` or `datetime` (and for `list`-format datasets when `dtypes[0]` is one of those), each value is converted as follows:
 
 1. `null`, `undefined`, and `""` pass through unchanged (they render blank and sort last).
-2. **Strings** are first parsed with the JavaScript `Date` constructor. Anything `new Date(value)` accepts works — ISO 8601 is the reliable, recommended form: `"2026-02-01"`, `"2026-02-01T14:30:00"`, `"2026-02-01T14:30:00Z"`, `"2026-02-01T14:30:00-05:00"`. Other human-readable forms (`"Feb 1, 2026"`) may work but are engine-dependent.
+2. **Strings** are parsed as dates. ISO 8601 is the reliable, recommended form: `"2026-02-01"`, `"2026-02-01T14:30:00"`, `"2026-02-01 14:30"`, `"2026-02-01T14:30:00Z"`, `"2026-02-01T14:30:00-05:00"`. Anything else the JavaScript `Date` constructor accepts also works, but other human-readable forms (`"Feb 1, 2026"`) are engine-dependent.
 3. **Numeric strings** that the `Date` constructor rejects (e.g. `"1767225600"`) are treated as unix timestamps, using the same heuristic as numbers (next rule).
 4. **Numbers** are treated as unix timestamps: values greater than `10000000000` are interpreted as **milliseconds** since the epoch, values up to `10000000000` as **seconds**. In practice: second timestamps work for dates up to the year 2286; millisecond timestamps work for dates after April 1970.
 5. Anything else — including strings neither `Date` nor `Number` can parse — is left unchanged, **silently** (no console warning). The column then contains raw strings, and date-aware sorting/filtering will not treat them as dates.
 
-Timezone note: per the JavaScript `Date` spec, date-only ISO strings (`"2026-02-01"`) are parsed as **UTC midnight**, while date-time strings without a zone (`"2026-02-01T14:30:00"`) are parsed as **local time**. If your report will be viewed across timezones, include an explicit offset or `Z`.
+Timezone note: date-only ISO strings (`"2026-02-01"`) are parsed as **UTC midnight**, and ISO date-time strings without a zone (`"2026-02-01T14:30:00"`, `"2026-02-01 14:30"`) are also read as **UTC** — not as the viewer's local time — so every viewer sees the same date and time. Strings that carry a `Z` or an explicit offset (`"2026-02-01T14:30:00-05:00"`) keep their meaning. Dates are displayed in UTC throughout the library.
 
 ```json
 {
@@ -193,7 +193,7 @@ A dataset with a `url` is fetched when the report loads instead of being embedde
 
 The response may be either shape:
 
-**A bare array of rows** — the declaration supplies whatever else is needed. Rows that are objects are treated as `records` (columns default to the first row's keys); rows that are arrays are treated as `table` and need a `columns` list in the declaration.
+**A bare array of rows** — the declaration supplies whatever else is needed. Rows that are objects are treated as `records` (columns default to the first row's keys); rows that are arrays are treated as `table` and need a `columns` list in the declaration. When the declaration has no `dtypes`, each column's type is inferred from its first non-empty value, so a blank cell in the first row does not turn a numeric column into text.
 
 ```json
 [
@@ -226,7 +226,7 @@ When the rows are nested inside a wrapper, point `extract` at them with a dot-pa
 
 ### CSV responses
 
-Set `responseType: "csv"`. The first line is the header row, and the result is a `records`-format dataset. Numeric-looking values are converted automatically; declare `dtypes` to control date parsing (recommended whenever the CSV contains dates):
+Set `responseType: "csv"`. The first line is the header row, and the result is a `records`-format dataset. Numeric- and date-looking values are converted automatically, and without declared `dtypes` each column's type is inferred from its first non-empty cell. Date-times without a zone are read as UTC, as for inline data. Declare `dtypes` to control date parsing (recommended whenever the CSV contains dates):
 
 ```json
 {
@@ -254,7 +254,7 @@ Set `responseType: "csv"`. The first line is the header row, and the result is a
 }
 ```
 
-Refreshes swap the data in place: visuals keep their view state and never flash a loading placeholder. If a refresh fails, the last good data stays on screen and the failure is logged to the console.
+Refreshes swap the data in place: visuals keep their view state and never flash a loading placeholder. If a refresh fails, the last good data stays on screen and the failure is logged to the console. The refresh timers start once the first load of every remote dataset in the report has finished (successfully or not), so a refresh never overlaps the initial load.
 
 ### Errors and derived datasets
 

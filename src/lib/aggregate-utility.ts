@@ -59,8 +59,10 @@ function computeAggregate(values: any[], fn: AggFn): any {
     switch (fn) {
         case 'sum': return nums.reduce((a, b) => a + b, 0);
         case 'avg': return nums.reduce((a, b) => a + b, 0) / nums.length;
-        case 'min': return Math.min(...nums);
-        case 'max': return Math.max(...nums);
+        // Reduced in a loop: Math.min(...nums) passes one argument per value
+        // and overflows the engine's argument limit on very large columns.
+        case 'min': return nums.reduce((a, b) => (b < a ? b : a));
+        case 'max': return nums.reduce((a, b) => (b > a ? b : a));
         default:
             console.warn(`[datalys2] Unknown aggregate fn "${fn}".`);
             return null;

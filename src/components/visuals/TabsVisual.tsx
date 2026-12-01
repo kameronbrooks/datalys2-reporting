@@ -1,8 +1,8 @@
-import React, { useContext, useEffect, useRef, useState } from "react";
+import React, { useContext, useEffect, useId, useRef, useState } from "react";
 import { Layout, LayoutElement } from "../../lib/types";
 import { AppContext } from "../context/AppContext";
 import { PageRow } from "../PageRow";
-import { TabStrip } from "../TabStrip";
+import { TabStrip, tabId, tabPanelId } from "../TabStrip";
 import { VisualContainer } from "./VisualContainer";
 import { loadVisualState, saveVisualState } from "../../lib/state-persistence";
 import { elementTreeContainsId, getPendingNavigationTarget, NAVIGATE_EVENT } from "../../lib/navigation-utility";
@@ -54,6 +54,7 @@ export const TabsVisual: React.FC<TabsVisualProps> = ({
 }) => {
     const validTabs = Array.isArray(tabs) ? tabs.filter(tab => tab && typeof tab === 'object') : [];
     const { printMode } = useContext(AppContext);
+    const stripId = useId();
     const persistenceEnabled = (persistState ?? true) && !!id;
     const [activeIndex, setActiveIndex] = useState(() => {
         const saved = persistenceEnabled ? loadVisualState<{ activeTab?: number }>(id!) : null;
@@ -108,35 +109,25 @@ export const TabsVisual: React.FC<TabsVisualProps> = ({
     const tabLayout = (tab: TabsVisualTab): Layout =>
         tab.layout ?? { type: 'layout', direction: 'row', children: tab.children ?? [] };
 
-    const activeTab = validTabs[Math.min(activeIndex, validTabs.length - 1)];
-    const activeLayout: Layout = tabLayout(activeTab);
+    const shownIndex = Math.min(activeIndex, validTabs.length - 1);
 
-    // Printing flattens the tab strip into sequential titled sections so no
-    // tab's content is missing from the page.
-    if (printMode) {
-        return (
-            <VisualContainer
-                padding={padding ?? 0}
-                margin={margin}
-                border={border}
-                shadow={shadow}
-                flex={flex}
-                title={title}
-                description={description}
-            >
-                {validTabs.map((tab, index) => (
-                    <div key={index} className="dl2-tabs-print-section">
-                        <h4 className="dl2-tabs-print-title">{tab.title || `Tab ${index + 1}`}</h4>
-                        <PageRow layout={tabLayout(tab)} />
-                    </div>
-                ))}
-            </VisualContainer>
-        );
-    }
-
+    // On screen only the active tab is rendered. Printing flattens the tab
+    // strip into sequential titled sections so no tab's content is missing
+    // from the page.
+    //
+    // Each tab's content is keyed by its tab index. Switching tabs therefore
+    // remounts the content — otherwise React reuses same-positioned visuals
+    // across tabs, leaking their runtime state (search, page, sort, hidden
+    // columns) from one tab into the next and saving it under the wrong id.
+    // The same key and element position are used on screen and in print, so
+    // the active tab keeps its state when printing starts and ends.
     return (
         <VisualContainer
-            padding={padding ?? 0}
+            className="dl2-tabs-visual"
+            // The tabs visual is a group of cards, not a card: nothing to clip.
+            style={{ overflow: 'visible' }}
+            // Drawn as a box (border or shadow), it gets the card padding; otherwise its cards sit flush.
+            padding={padding ?? (border || shadow ? undefined : 0)}
             margin={margin}
             border={border}
             shadow={shadow}
@@ -144,14 +135,27 @@ export const TabsVisual: React.FC<TabsVisualProps> = ({
             title={title}
             description={description}
         >
-            <TabStrip
-                titles={validTabs.map((tab, i) => tab.title || `Tab ${i + 1}`)}
-                activeIndex={Math.min(activeIndex, validTabs.length - 1)}
-                onSelect={setActiveIndex}
-            />
-            <div className="dl2-tabs-visual-body" style={{ display: 'flex', flex: 1, minWidth: 0 }}>
-                <PageRow layout={activeLayout} />
-            </div>
+            {!printMode && (
+                <TabStrip
+                    id={stripId}
+                    titles={validTabs.map((tab, i) => tab.title || `Tab ${i + 1}`)}
+                    activeIndex={shownIndex}
+                    onSelect={setActiveIndex}
+                />
+            )}
+            {validTabs.map((tab, index) => (printMode || index === shownIndex) && (
+                <div
+                    key={index}
+                    id={printMode ? undefined : tabPanelId(stripId)}
+                    role={printMode ? undefined : 'tabpanel'}
+                    aria-labelledby={printMode ? undefined : tabId(stripId, index)}
+                    className={printMode ? 'dl2-tabs-print-section' : 'dl2-tabs-visual-body'}
+                    style={printMode ? undefined : { display: 'flex', flex: 1, minWidth: 0 }}
+                >
+                    {printMode && <h4 className="dl2-tabs-print-title">{tab.title || `Tab ${index + 1}`}</h4>}
+                    <PageRow layout={tabLayout(tab)} />
+                </div>
+            ))}
         </VisualContainer>
     );
 };

@@ -1,7 +1,7 @@
 import { csvParse, autoType } from "d3-dsv";
 import { Dataset } from "./types";
 import { processDatasetDates } from "./dataset-utility";
-import { isDate } from "./date-utility";
+import { fromISOString, isDate } from "./date-utility";
 
 /**
  * Utilities for datasets fetched from a URL at load time.
@@ -86,6 +86,19 @@ function inferDtype(value: any): string {
 }
 
 /**
+ * Infers a column's dtype from its first non-empty cell. The first row alone
+ * is not enough: a date or number column whose first cell is blank would be
+ * typed 'str'.
+ */
+function inferColumnDtype(rows: any[], column: string): string {
+    for (const row of rows) {
+        const value = row?.[column];
+        if (value !== null && value !== undefined && value !== '') return inferDtype(value);
+    }
+    return 'str';
+}
+
+/**
  * Builds columns/dtypes/format for a payload that arrived as a bare array of
  * rows (the declaration supplies whatever it declared).
  */
@@ -96,7 +109,7 @@ function shapeFromRows(rows: any[], decl: Dataset): Partial<Dataset> {
     const columns = decl.columns
         ?? (isArrayRows ? undefined : (first ? Object.keys(first) : []));
     const dtypes = decl.dtypes
-        ?? (columns && !isArrayRows && first ? columns.map(c => inferDtype(first[c])) : undefined);
+        ?? (columns && !isArrayRows && first ? columns.map(c => inferColumnDtype(rows, c)) : undefined);
     return { format, columns, dtypes };
 }
 
@@ -122,14 +135,27 @@ export async function fetchRemoteDataset(decl: Dataset, signal?: AbortSignal): P
         const text = await response.text();
         // autoType converts numeric/date-looking cells; declared dtypes still
         // drive the house date conversion below.
-        const rows = csvParse(text, autoType) as any[];
+        const rows = csvParse(text, raw => {
+            const typed: Record<string, any> = autoType({ ...raw });
+            // autoType builds dates with the Date constructor, which reads
+            // zone-less date-times as local time; re-read them with the
+            // dataset date parser (UTC), like inline datasets.
+            for (const key in typed) {
+                const source = raw[key];
+                if (isDate(typed[key]) && typeof source === 'string') {
+                    const date = fromISOString(source.trim());
+                    if (isDate(date)) typed[key] = date;
+                }
+            }
+            return typed;
+        }) as any[];
         const columns = decl.columns ?? (rows as any).columns ?? [];
         const first = rows[0];
         hydrated = {
             ...decl,
             data: rows.map(r => ({ ...r })),
             columns,
-            dtypes: decl.dtypes ?? (first ? columns.map((c: string) => inferDtype(first[c])) : []),
+            dtypes: decl.dtypes ?? (first ? columns.map((c: string) => inferColumnDtype(rows, c)) : []),
             format: 'records'
         };
     } else {

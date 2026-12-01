@@ -23,4 +23,9 @@ export interface ScatterPlotProps extends ReportVisual, ChartExportProps {
     showTrendline?: boolean;
     showCorrelation?: boolean;
 }
+/**
+ * Scatter Plot Component
+ * One point per row on two numeric axes, optionally colored by category,
+ * with an optional regression trendline and correlation statistics.
+ */
 export declare const ScatterPlot: React.FC<ScatterPlotProps>;

@@ -71,7 +71,7 @@ A complete `report-data` document with a Data Mode box plot grouped by departmen
 | `maxColumn` | `string \| number` | — | **Pre-calculated Mode.** Column for the upper whisker end. |
 | `meanColumn` | `string \| number` | — | Pre-calculated Mode only, optional. Column for the mean (shown in the tooltip). |
 | `direction` | `"vertical" \| "horizontal"` | `"vertical"` | Vertical: categories on X, values on Y. Horizontal: categories on Y, values on X. |
-| `showOutliers` | `boolean` | `true` | Data Mode only. Detect outliers with the 1.5 × IQR rule and draw them as red rhombus points. |
+| `showOutliers` | `boolean` | `true` | Data Mode only. Detect outliers with the 1.5 × IQR rule and draw them as rhombus points in the theme's error color (red, `--dl2-error`). |
 | `title` | `string` | — | Title above the chart. |
 | `description` | `string` | — | Description text below the title. |
 | `width` | `number` | `600` | Initial chart width in pixels; the chart resizes responsively. |
@@ -79,7 +79,7 @@ A complete `report-data` document with a Data Mode box plot grouped by departmen
 | `xAxisLabel` | `string` | — | Label under the X axis. |
 | `yAxisLabel` | `string` | — | Label beside the Y axis (rotated). |
 | `chartMargin` | `object` | `{ "top": 20, "right": 20, "bottom": 50, "left": 50 }` | Partial override of the inner chart margins. |
-| `color` | `string \| string[]` | `"#69b3a2"` | Box fill: a single color, an array of colors, or a D3 scheme name (e.g. `"Category10"`, `"Tableau10"`, `"Set2"`) or interpolator name (e.g. `"Viridis"`, sampled to 10 colors). Boxes cycle through the palette in order. |
+| `color` | `string \| string[]` | first theme series color | Box fill: a single color, an array of colors, or a D3 scheme name (e.g. `"Category10"`, `"Tableau10"`, `"Set2"`) or interpolator name (e.g. `"Viridis"`, sampled to 10 colors). Boxes cycle through the palette in order. Unset, every box takes the theme's first series color, `--dl2-series-1` (see [Theming](../theming.md)). The whiskers, box outline and median line are always drawn in the main text color. |
 | `otherElements` | — | — | **Not supported** — the box plot does not render the annotation layer. |
 | `filter` | `object` | — | Per-visual filter over the dataset. See [Filtering & Aggregation](../filtering-and-aggregation.md). |
 | `aggregate` | `object` | — | Per-visual group/aggregate, applied after `filter`. |
@@ -87,7 +87,7 @@ A complete `report-data` document with a Data Mode box plot grouped by departmen
 
 ### How the statistics are computed (Data Mode)
 
-- Values are parsed with `parseFloat`; non-numeric values are dropped.
+- Missing (`null`, blank) and non-numeric values are dropped; they are never counted as 0.
 - Q1, median, and Q3 use D3's `quantile` (linear interpolation) at 0.25 / 0.5 / 0.75; the mean is the arithmetic average.
 - With `showOutliers: true` (the default), the fences are `Q1 - 1.5 × IQR` and `Q3 + 1.5 × IQR`. Whiskers extend to the most extreme data points **inside** the fences; anything outside is drawn as an individual red rhombus.
 - With `showOutliers: false`, whiskers span the full min-max of the data and no points are drawn.
@@ -210,10 +210,13 @@ Omit `categoryColumn` in Data Mode to get one box (labeled "All") for the whole 
 
 ## Tips & gotchas
 
-- **Mode selection:** if `dataColumn` is present, Data Mode wins and any pre-calculated columns are ignored. Pre-calculated Mode requires **all five** of `minColumn`, `q1Column`, `medianColumn`, `q3Column`, and `maxColumn` — with any of them missing the visual shows "No data available or invalid configuration."
+- **Mode selection:** if `dataColumn` is present, Data Mode wins and any pre-calculated columns are ignored. Pre-calculated Mode requires **all five** of `minColumn`, `q1Column`, `medianColumn`, `q3Column`, and `maxColumn` — with any of them missing the visual shows "No data available or invalid configuration." The same message appears when `dataColumn` or one of the five names a column the dataset does not have; the unknown name is reported once in the console and no other column is used in its place.
+- **Pre-calculated rows need all five statistics.** A row where any of the five values is missing or not numeric is skipped; the other rows still draw.
+- **A whisker at exactly 0 is drawn at 0.** Zero is a real value in both modes.
+- **Long category labels** are shortened with an ellipsis (hover for the full text); along the bottom axis they are drawn at an angle or thinned when they do not fit side by side.
 - **Outliers exist only in Data Mode.** Pre-calculated rows never render outlier points; `showOutliers` has no effect there.
 - The mean is not drawn on the chart in either mode — it appears only in the hover tooltip (computed automatically in Data Mode, from `meanColumn` in Pre-calculated Mode).
-- The value axis spans the extreme values including outliers, with 5% padding.
+- The value axis spans the extreme values including outliers, with 5% padding, rounded outward to a clean tick.
 - Category order follows the data: first-appearance order of groups in Data Mode, row order in Pre-calculated Mode.
 - The box plot does not render `otherElements`; there is no annotation layer on this visual.
 - In Pre-calculated Mode nothing validates that `min <= q1 <= median <= q3 <= max`; swapped values draw a malformed box.

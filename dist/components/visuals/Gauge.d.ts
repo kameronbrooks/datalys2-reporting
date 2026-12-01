@@ -60,4 +60,15 @@ export interface GaugeProps extends ReportVisual, ChartExportProps {
     /** Custom margins for the chart area. */
     chartMargin?: Partial<Record<"top" | "right" | "bottom" | "left", number>>;
 }
+/**
+ * Bounding box of a gauge sweep on the unit circle, in SVG directions
+ * (x right, y down), using d3's arc angles (0 = 12 o'clock, clockwise).
+ * The centre is always included because the needle hub sits there.
+ */
+export declare function arcExtent(startAngle: number, endAngle: number): {
+    xMin: number;
+    xMax: number;
+    yMin: number;
+    yMax: number;
+};
 export declare const Gauge: React.FC<GaugeProps>;

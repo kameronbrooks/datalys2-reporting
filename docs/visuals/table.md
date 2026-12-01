@@ -49,7 +49,7 @@ The table supports all common visual properties (`datasetId`, `id`, `description
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|
 | `columns` | `string[]` | all dataset columns | Columns to display, in order. Omit to show every column. |
-| `pageSize` | `number` | `10` | Rows per page. **When grouped, this is the number of groups per page** (a large group can still span many rows). |
+| `pageSize` | `number` | `10` | Rows per page. **When grouped, this is the number of groups per page** (a large group can still span many rows). A value that is not a positive number (`0`, negative, text) falls back to `10`. |
 | `tableStyle` | `'plain' \| 'bordered' \| 'alternating'` | `'plain'` | Visual style of the grid. |
 | `showSearch` | `boolean` | `true` | Show the search input above the table. |
 | `title` | `string` | — | Optional title rendered above the table. |
@@ -81,12 +81,14 @@ If `columns` is omitted, the column list comes from the dataset's `columns` arra
 
 ### Sorting
 
-- **Click a header** — sorts by that column, cycling ascending → descending → no sort on repeated clicks. Clicking a different column (or clicking while a multi-sort is active) replaces the sort with ascending on that column.
-- **Shift+click a header** — adds the column as an additional sort key at the end of the priority list; Shift+click again flips it to descending; a third Shift+click removes it. Each sorted header shows an arrow plus a small priority number when more than one key is active.
-- Sorting is **type-aware**: dates sort by time, numbers (and numeric-looking strings, or columns with a numeric `dtype`) sort numerically, booleans false-before-true, and other strings sort case-insensitively with natural number handling (`"item2"` before `"item10"`). Null, undefined, and empty values always sort **last**, in both directions.
+- **Click a header** (or focus it and press **Enter** or **Space**) — sorts by that column, cycling ascending → descending → no sort on repeated clicks. Clicking a different column (or clicking while a multi-sort is active) replaces the sort with ascending on that column.
+- **Shift+click a header** (or **Shift+Enter**) — adds the column as an additional sort key at the end of the priority list; Shift+click again flips it to descending; a third Shift+click removes it. Each sorted header shows an arrow plus a small priority number when more than one key is active.
+- Sorting is **type-aware**: dates sort by time, numbers (and numeric-looking strings, or columns with a numeric `dtype`) sort numerically, booleans false-before-true, and other strings sort case-insensitively with natural number handling (`"item2"` before `"item10"`). Null, undefined, and empty values always sort **last**, in both directions. In a column that mixes types, the values that sort as numbers or dates come before the values that sort as text (ascending; the reverse when descending).
 - The sort is stable: rows equal on every key keep their relative order.
 
 ### Context menus (right-click)
+
+The header menu also opens from the keyboard: focus a header and press **Shift+F10** or the Menu key. The arrow keys move through a menu and **Enter** runs the highlighted entry ([Keyboard Access](../keyboard.md)).
 
 **On a column header:**
 
@@ -97,7 +99,7 @@ If `columns` is omitted, the column list comes from the dataset's `columns` arra
 | Hide "column" | Hidden when `allowColumnHiding: false`; disabled when it is the last visible column. |
 | Group by "column" / Ungroup | Toggles grouping on that column. |
 | Export CSV / Copy table to clipboard | Hidden when `enableExport: false`. |
-| Reset view | Clears saved view state and restores the config-defined defaults (sort, hidden columns, grouping, search, page). |
+| Reset view | Clears saved view state and restores the config-defined defaults (sort, hidden columns, grouping, search, page). Nothing is saved again until the reader makes another change. |
 
 **On a body cell:**
 
@@ -112,22 +114,33 @@ Set `contextMenu: false` to disable both menus entirely.
 
 ### Toolbar
 
-- **Search box** — case-insensitive substring match across the **visible** columns (hidden columns are not searched). Typing resets to page 1. The record count on the right always reflects the filtered view (`Showing N records`, or `N groups · M records` when grouped).
-- **Columns ▾** — a checklist of every column; check/uncheck to show/hide. You cannot hide the last visible column.
+- **Search box** — case-insensitive substring match across the **visible** columns (hidden columns are not searched). A cell matches on its raw value or on the formatted text shown on screen (`columnFormats`), so `$1,200` finds a currency cell holding `1200`. Empty cells match nothing. Typing resets to page 1, and the pager stays in range whenever the number of rows shrinks (a search, or a data refresh). The record count on the right always reflects the filtered view (`Showing N records`, or `N groups · M records` when grouped).
+- **Columns ▾** — a checklist of every column; check/uncheck to show/hide. You cannot hide the last visible column. With many columns the list scrolls inside the menu.
 - **Export** — downloads the current view as CSV: search-filtered, sorted, **all pages**, **visible columns only**. Values are raw (numbers unformatted; dates rendered as date text). The file is UTF-8 with a BOM so Excel opens it correctly. **Copy table to clipboard** (in the header menu) instead copies a TSV of the same rows using the on-screen **formatted** values — it pastes cleanly into spreadsheets.
+- **Narrow tables** — when the toolbar does not fit on one line, the grouping chip, buttons and record count drop onto a second line under the search box (and then wrap one by one) instead of being clipped.
 
 ### Grouping
 
 - Group with `groupBy` in the config, or at runtime via right-click → **Group by "column"**. A `Grouped by column ✕` chip appears in the toolbar; click the ✕ (or right-click → Ungroup) to remove it.
-- Each group renders a header row: a collapse caret, the group value, the row count, and any `groupAggregates` values. **Click the group header** to collapse/expand that group; `groupsCollapsed: true` starts everything collapsed.
+- Each group renders a header row: a collapse caret, the group value, the row count, and any `groupAggregates` values. **Click the group header** (or focus it and press **Enter**) to collapse/expand that group; `groupsCollapsed: true` starts everything collapsed.
 - While grouped, **pagination is by groups**: `pageSize` groups per page, and the pager reads `Page 1 of N (by group)`.
-- Aggregate values in group headers are formatted by `columnFormats` when the aggregate's `as` name matches a formatted column name.
+- The group value in each header is formatted by `columnFormats` for the grouped column, the same as its cells. Aggregate values in group headers are formatted by `columnFormats` when the aggregate's `as` name matches a formatted column name.
 
 ### Rows and cells
 
-- **Double-click a row** opens its detail modal when `rowModal`/`rowModalId` is set (the row also gets a pointer cursor and a tooltip).
+- **Double-click a row** opens its detail modal when `rowModal`/`rowModalId` is set (the row also gets a pointer cursor and a tooltip). Such rows are also Tab stops: **Enter** opens the focused row.
 - `null` and `undefined` values render as empty cells, never as the text "null".
 - Dates render in the library's standard date format.
+
+### Column alignment
+
+Numeric columns are right-aligned — header, body cells and totals — so the digits line up; every other column is left-aligned. A column is numeric by the first of these that settles it:
+
+1. **Its `columnFormats` entry.** A `number`, `currency` or `percent` format makes the column numeric; a `date` format makes it not numeric. (An `hms` format does not decide; the next steps do.)
+2. **Its declared `dtype`.** `int`, `float` and `number` are numeric; `str`, `bool`, `date` and `datetime` are never numeric.
+3. **Its values**, when there is no dtype for the column (or a dtype not listed above): the column is numeric when it has at least one value and every non-empty value is a number. Numbers stored as text (`"12.5"`), dates and booleans do not count.
+
+The decision looks at every row of the dataset, not the visible page, so paging and searching never flip a column's alignment. The `totalColumn` is always right-aligned. To align a single cell differently, use a cell-target `conditionalFormats` rule with `css.textAlign` (for example `"css": { "textAlign": "left" }`) — it overrides the column's alignment for the cells it matches. See [Formatting](../formatting.md).
 
 ## Totals
 

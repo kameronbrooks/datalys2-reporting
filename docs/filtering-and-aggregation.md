@@ -66,7 +66,7 @@ or a boolean **group** that composes other expressions, nestable to any depth:
 | `column` | `string \| number` | required | Column name, or a numeric column index. Indexes resolve through the dataset's `columns` array, so they work for both `table` (array rows) and `records` (object rows) formats. |
 | `op` | `string` | required | One of the operators below. An unknown `op` logs a `[datalys2]` warning and the condition matches nothing. |
 | `value` | `any` | — | The comparison value. For `between`, a `[low, high]` pair may be given here instead of `values`. For `in` / `nin`, an array here is used as the value list when `values` is absent (a non-array `value` is treated as a one-element list). |
-| `values` | `any[]` | — | The value list for `in` / `nin`, or the `[low, high]` pair for `between`. Takes precedence over `value`. |
+| `values` | `any[]` | — | The value list for `in` / `nin`, or the `[low, high]` pair for `between`. Takes precedence over `value`. For `in` / `nin` it must be an array; anything else logs one `[datalys2]` warning and the condition is skipped. |
 
 ### Group properties
 
@@ -462,6 +462,7 @@ If you are writing a custom visual component against the library's source, the `
 
 - **Set exactly one of `and` / `or` / `not` per group.** If both `and` and `or` are present, only `and` is evaluated. Nest a second group instead.
 - **Unknown operators match nothing.** A typo like `"op": "equals"` logs `[datalys2] Unknown filter op "equals" — condition treated as non-matching.` The load-time validator also lists the valid ops.
+- **A malformed filter is skipped, not fatal.** A filter that is not an object, a `null` (or other non-object) entry inside an `and`/`or` list, or an `in`/`nin` condition whose `values` is not an array logs one `[datalys2]` warning and is ignored as if it had not been written — the remaining conditions still apply and the rest of the report is unaffected.
 - **Only `table` and `records` formats can be filtered/aggregated.** `list` and `record` datasets pass through unchanged with a console warning (`Filtering is not supported for 'list'-format dataset ...`).
 - **`isNull` matches empty strings** (`""`), not just `null`/`undefined`. Conversely, `notNull` excludes them.
 - **A misspelled column name reads as `undefined`** for every row — so most operators match nothing, `neq` matches everything, and `isNull` matches *every* row. The validator warns about filter columns that are not in the referenced dataset, so keep an eye on the console.

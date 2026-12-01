@@ -1,10 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { AppContext, DatasetStatus, ModalContext } from './components/context/AppContext';
 import { Headbar } from './components/Headbar';
 import { TabGroup } from './components/TabGroup';
 import { Modal } from './components/Modal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { ApplicationData, Dataset, ReportModal } from './lib/types';
 import { materializeLocalDatasets, resolveDerivedDatasets } from './lib/dataset-utility';
 import { fetchRemoteDataset, hydrateRemoteDatasets, isRemoteDataset, pendingPlaceholder, remotePendingIds } from './lib/remote-dataset-utility';
@@ -37,6 +38,10 @@ function App() {
     const [datasets, setDatasets] = useState<Record<string, Dataset>>({});
     const [datasetStatus, setDatasetStatus] = useState<Record<string, DatasetStatus>>({});
     const [isLoaded, setIsLoaded] = useState(false);
+    /** Set when the report config could not be read at all. */
+    const [loadError, setLoadError] = useState<string | null>(null);
+    /** True once the first fetch of every remote dataset has settled. */
+    const [remoteSettled, setRemoteSettled] = useState(false);
     const [printMode, setPrintMode] = useState(false);
     const [activeModal, setActiveModal] = useState<ReportModal | null>(null);
     const [modalContext, setModalContext] = useState<ModalContext | null>(null);
@@ -53,8 +58,10 @@ function App() {
     const remoteRef = useRef<Record<string, Dataset>>({});
     /** Ids whose fetch failed and has not since succeeded. */
     const failedRef = useRef<Set<string>>(new Set());
+    /** Latest refresh request per remote dataset id, to drop out-of-order responses. */
+    const refreshSeqRef = useRef<Record<string, number>>({});
 
-    const openModal = (modalOrId: ReportModal | string, context?: ModalContext) => {
+    const openModal = useCallback((modalOrId: ReportModal | string, context?: ModalContext) => {
         setModalContext(context || null);
         if (typeof modalOrId === 'string') {
             const found = (appData.modals || []).find(m => m.id === modalOrId);
@@ -74,11 +81,11 @@ function App() {
             }
             setActiveModal(modalOrId);
         }
-    };
-    const closeModal = () => {
+    }, [appData]);
+    const closeModal = useCallback(() => {
         setActiveModal(null);
         setModalContext(null);
-    };
+    }, []);
 
     const [activePageIndex, setActivePageIndex] = useState(0);
 
@@ -87,7 +94,7 @@ function App() {
      * page containing it, lets tab containers activate the right tab, then
      * scrolls to and highlights the element.
      */
-    const navigateTo = (targetId: string) => {
+    const navigateTo = useCallback((targetId: string) => {
         if (!targetId) return;
         setActiveModal(null);
         setModalContext(null);
@@ -97,7 +104,7 @@ function App() {
         }
         requestNavigation(targetId);
         scrollToVisual(targetId);
-    };
+    }, [appData]);
     const navigateToRef = useRef(navigateTo);
     navigateToRef.current = navigateTo;
 
@@ -109,12 +116,21 @@ function App() {
             const hash = decodeURIComponent(location.hash.slice(1));
             if (hash) navigateToRef.current(hash);
         };
+        const handleClick = (event: MouseEvent) => {
+            const anchor = (event.target as Element | null)?.closest?.('a[href^="#"]');
+            const href = anchor?.getAttribute('href') || '';
+            if (href.length > 1 && href === location.hash) handleHash();
+        };
         window.addEventListener('hashchange', handleHash);
+        document.addEventListener('click', handleClick);
         if (location.hash) {
             // Initial-load deep link
             setTimeout(handleHash, 100);
         }
-        return () => window.removeEventListener('hashchange', handleHash);
+        return () => {
+            window.removeEventListener('hashchange', handleHash);
+            document.removeEventListener('click', handleClick);
+        };
     }, [isLoaded]);
 
     const documentTitle = document.title || 'Datalys2 Report';
@@ -128,6 +144,7 @@ function App() {
         const loadData = async () => {
             const dataElement = document.getElementById('report-data');
             if (!dataElement) {
+                setRemoteSettled(true);
                 setIsLoaded(true);
                 return;
             }
@@ -156,7 +173,7 @@ function App() {
                 validateAppData({ ...parsedData, datasets: ds }, {
                     knownVisualTypes: getKnownVisualTypes(),
                     datasetlessTypes: getDatasetlessTypes()
-                });
+                }, { declarations: parsedData.datasets || {} });
             };
 
             // Materialize inline/compressed datasets and parse their dates.
@@ -169,6 +186,7 @@ function App() {
                 const resolved = resolveDerivedDatasets(pristine);
                 setDatasets(resolved);
                 validate(resolved);
+                setRemoteSettled(true);
                 setIsLoaded(true);
                 return;
             }
@@ -193,12 +211,22 @@ function App() {
                 message: errors[id] || `source dataset could not be loaded`
             }])));
 
+            setRemoteSettled(true);
+
             // Config validation runs once the real columns exist — validating
             // a not-yet-fetched dataset would flag every column as unknown.
             validate(resolved);
         };
 
-        loadData();
+        // A config that cannot be read (malformed JSON, a bad compressed
+        // payload, a dataset that fails to resolve) shows a message instead
+        // of leaving the page on the loading text forever.
+        loadData().catch((error) => {
+            if (abortController.signal.aborted) return;
+            console.error('[datalys2] Failed to load the report:', error);
+            setLoadError(error instanceof Error ? error.message : String(error));
+            setIsLoaded(true);
+        });
         return () => abortController.abort();
     }, []);
 
@@ -208,7 +236,7 @@ function App() {
      * re-derives dependents; a failed tick keeps the last good data.
      */
     useEffect(() => {
-        if (!isLoaded) return;
+        if (!isLoaded || !remoteSettled) return;
         const pristine = pristineRef.current;
         const timers: number[] = [];
 
@@ -219,8 +247,12 @@ function App() {
             if (typeof seconds !== 'number' || seconds <= 0) continue;
 
             timers.push(window.setInterval(async () => {
+                const seq = (refreshSeqRef.current[id] || 0) + 1;
+                refreshSeqRef.current[id] = seq;
                 try {
                     const fresh = await fetchRemoteDataset(declaration);
+                    // A slower, older response must not overwrite a newer one.
+                    if (refreshSeqRef.current[id] !== seq) return;
                     remoteRef.current = { ...remoteRef.current, [id]: fresh };
                     failedRef.current.delete(id);
                     const failed = remotePendingIds(pristine, failedRef.current);
@@ -242,7 +274,7 @@ function App() {
         }
 
         return () => timers.forEach(timer => window.clearInterval(timer));
-    }, [isLoaded]);
+    }, [isLoaded, remoteSettled]);
 
     /**
      * Print mode: render the whole report (all pages, all tabs, no scroll
@@ -271,36 +303,52 @@ function App() {
         };
     }, []);
 
+    // Stable identity while nothing changed, so visuals and per-visual data
+    // scopes that memoize on the context do not recompute on every App render.
+    const contextValue = useMemo(() => ({
+        datasets: datasets,
+        modals: appData.modals || [],
+        openModal,
+        closeModal,
+        modalContext,
+        navigateTo,
+        datasetStatus,
+        printMode
+    }), [datasets, appData, openModal, closeModal, modalContext, navigateTo, datasetStatus, printMode]);
+
     if (!isLoaded) {
-        return <div>Loading report data...</div>;
+        return <div className="dl2-report-loading">Loading report data...</div>;
+    }
+
+    if (loadError !== null) {
+        return (
+            <div className="dl2-report-root">
+                <div className="dl2-report-load-error dl2-no-items-div" role="alert">
+                    This report could not be loaded{loadError ? `: ${loadError}` : '.'}
+                </div>
+            </div>
+        );
     }
 
     return (
-        <AppContext.Provider value={{
-            datasets: datasets,
-            modals: appData.modals || [],
-            openModal,
-            closeModal,
-            modalContext,
-            navigateTo,
-            datasetStatus,
-            printMode
-        }}>
+        <AppContext.Provider value={contextValue}>
             <div className="dl2-report-root">
-                <Headbar
-                    title={documentTitle}
-                    description={documentDescription}
-                    author={documentAuthor}
-                    lastUpdated={documentLastUpdated}
-                />
-                <div>
-                    <TabGroup
-                        pages={appData.pages || []}
-                        activeIndex={activePageIndex}
-                        onSelect={setActivePageIndex}
+                <ErrorBoundary label="the report">
+                    <Headbar
+                        title={documentTitle}
+                        description={documentDescription}
+                        author={documentAuthor}
+                        lastUpdated={documentLastUpdated}
                     />
-                </div>
-                {activeModal && <Modal modal={activeModal} />}
+                    <div>
+                        <TabGroup
+                            pages={appData.pages || []}
+                            activeIndex={activePageIndex}
+                            onSelect={setActivePageIndex}
+                        />
+                    </div>
+                    {activeModal && <Modal modal={activeModal} />}
+                </ErrorBoundary>
             </div>
         </AppContext.Provider>
     );

@@ -1,6 +1,6 @@
 # KPI (`type: "kpi"`)
 
-A KPI card displays one number from a dataset — big and centered — with optional formatting, a trend indicator comparing it to another cell, and breach/warning threshold styling. Hovering the value shows a tooltip with the full breakdown (value, comparison, change, threshold, status).
+A KPI card displays one number from a dataset as a stat tile: a small label (`title`), the value in large type, then a change line and an optional description, all left-aligned. It supports formatting, a trend indicator comparing the value to another cell, and breach/warning threshold styling. Hovering the value shows a tooltip with the full breakdown (value, comparison, change, threshold, status).
 
 A KPI **requires** a `datasetId`. It reads a single cell: the row selected by `rowIndex` and the column selected by `valueColumn`.
 
@@ -60,15 +60,15 @@ A KPI **requires** a `datasetId`. It reads a single cell: the row selected by `r
 | `goodDirection` | `'higher'` \| `'lower'` | `'higher'` | Whether an increase is good (green) or bad (red). Also flips the threshold logic. |
 | `breachValue` | `number` | — | Threshold that marks the KPI as breached. Enables threshold evaluation. |
 | `warningValue` | `number` | — | Threshold that marks the KPI as a warning. Only evaluated when `breachValue` is also set. |
-| `title` | `string` | — | Heading above the value. |
+| `title` | `string` | — | Small label above the value. |
 | `description` | `string` | — | Small text below the value/trend. |
 | `width` | `number` | `150` | Minimum width of the card in pixels. |
 | `height` | `number` | `100` | Minimum height of the card in pixels. |
 | `id` | `string` | — | Optional unique id (navigation anchor — see [../links-and-navigation.md](../links-and-navigation.md)). |
-| `padding` | `number` | `15` | Inner padding in pixels. |
+| `padding` | `number` | theme card padding (`16px`) | Inner padding in pixels. Unset, the tile uses the theme's `--dl2-card-padding` (see [../theming.md](../theming.md)). |
 | `margin` | `number` | `0` | Outer margin in pixels. |
-| `border` | `boolean` | `false` | Standard 1px border. Overridden by a thicker colored border when a threshold is in warning/breach. |
-| `shadow` | `boolean` | `false` | Standard drop shadow. |
+| `border` | `boolean` \| `string` | `false` | `true` draws the standard 1px border; a string is used as the CSS `border` value (e.g. `"2px dashed #f59e0b"`). Overridden by a thicker colored border when a threshold is in warning/breach. |
+| `shadow` | `boolean` \| `string` | card shadow | Unset, the tile has the soft shadow every card has. `true` gives the deeper "raised" shadow; a string is used as the CSS `box-shadow` value, so `"none"` makes the tile flat. |
 | `flex` | `number` | `1` | Flex sizing within the parent row. Use `0` for natural size. |
 | `filter` / `aggregate` | object | — | Per-visual dataset transforms, applied before the cell is read. See [../filtering-and-aggregation.md](../filtering-and-aggregation.md). |
 
@@ -77,9 +77,9 @@ A KPI **requires** a `datasetId`. It reads a single cell: the row selected by `r
 | `format` | Behavior |
 |----------|----------|
 | `number` | Rounded to `roundingPrecision` decimals, then locale-formatted with thousands separators (trailing zeros are dropped: `1234.5` → `1,234.5`). |
-| `currency` | `currencySymbol` + locale-formatted number with 0–2 decimal places. `roundingPrecision` is **not** applied to currency. |
+| `currency` | `currencySymbol` + locale-formatted number with 0–2 decimal places. Negative values put the minus sign before the symbol (`-5` → `-$5`). `roundingPrecision` is **not** applied to currency. |
 | `percent` | Value × 100 with `roundingPrecision` decimals and a `%` suffix — so store rates as fractions (`0.42` → `42.00%`). |
-| `date` | Rendered as a date. Also applied automatically whenever the cell value is a date, regardless of `format`. |
+| `date` | Rendered as a date, `YYYY-MM-DD` in UTC. Also applied automatically whenever the cell value is a date, regardless of `format`. |
 | `hms` | Value is treated as **seconds** and rendered `HH:MM:SS` (e.g. `3725` → `01:02:05`). |
 
 ## Trend indicator
@@ -93,7 +93,7 @@ change = (value - comparisonValue) / abs(comparisonValue)
 - Displayed as the **absolute** percentage with one decimal (`9.5%`), preceded by an up caret for a positive change, a down caret for a negative change, or a dash for exactly zero.
 - Color: green when the change direction matches `goodDirection`, red when it opposes it, muted gray for zero. The arrow always shows the *actual* direction — `goodDirection` only controls the color.
 - With `comparisonText` set, the wording becomes `<pct> above <text>` for increases, `<pct> below <text>` for decreases, and `<pct> from <text>` for no change.
-- No trend is shown when the comparison value is `0` (division guard) or when the value is a date.
+- No trend is shown when the comparison value is `0` (division guard), when the comparison cell is missing or not a number, or when the value is a date.
 
 ## Breach and warning thresholds
 
@@ -101,8 +101,8 @@ Threshold evaluation is enabled by `breachValue`; `warningValue` is optional and
 
 With `goodDirection: "higher"` (low values are bad):
 
-- `value < breachValue` → **breach** (red cross icon, 3px red border)
-- otherwise `value < warningValue` → **warning** (orange exclamation icon, 3px orange border)
+- `value < breachValue` → **breach** (red cross icon, 2px red border)
+- otherwise `value < warningValue` → **warning** (orange exclamation icon, 2px orange border)
 - otherwise → **ok** (green check icon)
 
 With `goodDirection: "lower"` (high values are bad) the comparisons flip: `value > breachValue` → breach, `value > warningValue` → warning.
@@ -253,7 +253,8 @@ Store the duration in seconds; it renders as `HH:MM:SS`.
 
 ## Tips & gotchas
 
-- The KPI shows `(no value found)` when the dataset is missing/empty, `valueColumn` doesn't resolve, a row index is out of range (after negative-index resolution), or the cell isn't convertible to a number. The validator also warns at load about unknown `datasetId`/`valueColumn` values — see [../validation.md](../validation.md).
+- The KPI shows `(no value found)` when the dataset is missing/empty, `valueColumn` doesn't resolve, a row index is out of range (after negative-index resolution), the cell is missing (`null` or blank — never shown as 0), or the cell isn't convertible to a number. The validator also warns at load about unknown `datasetId`/`valueColumn` values — see [../validation.md](../validation.md).
+- A comparison cell that is missing or not a number is ignored: the KPI shows its value without a trend line or a "Comparison" tooltip entry, rather than `NaN`.
 - Setting only `comparisonColumn` compares within the same row; setting only `comparisonRowIndex` compares the same column across rows; set both to compare a different column in a different row.
 - The trend percentage is relative to the **comparison** value, and it never shows against a comparison of `0`.
 - `roundingPrecision` affects `number` and `percent` only — `currency` always uses up to 2 decimal places.

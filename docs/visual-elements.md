@@ -25,7 +25,7 @@ Every element accepts these:
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|
 | `visualElementType` | `string` | — | **Required.** One of `"trend"`, `"xAxis"`, `"yAxis"`, `"marker"`, `"label"`. |
-| `color` | `string` | inherits text color | Stroke color for lines/shapes, fill color for label text. |
+| `color` | `string` | by type (see description) | Stroke color for lines/shapes, text color of a `label` element. Defaults: `trend` lines and `label` text use the theme's main text color; `xAxis`/`yAxis` reference lines and `marker`s use the theme's muted text color, so an unstyled reference line stays quieter than the data. |
 | `lineStyle` | `"solid" \| "dashed" \| "dotted"` | `"solid"` | Line pattern (dashed = `6 4`, dotted = `2 4`). Not used by `label`. |
 | `lineWidth` | `number` | `2` for trend, `1` for others | Line stroke width in pixels. Not used by `label`. |
 | `label` | `string` | — | Text attached to the element. For `xAxis`/`yAxis` it is drawn next to the line; for `label` elements it is the displayed text itself. |
@@ -50,7 +50,7 @@ Straight reference lines across the whole plot area. Note the naming: **`xAxis` 
 |----------|------|---------|-------------|
 | `value` | `number \| string` | `xAxis`: chart baseline; `yAxis`: left edge | Where to place the line, in data units. For `yAxis` on a category axis (line/area/bar charts), pass the category name as a string; the line is centered on that category's band. |
 
-The optional `label` is drawn just above the right end of an `xAxis` line, or at the top of a `yAxis` line.
+The optional `label` is drawn just above the right end of an `xAxis` line, or at the top of a `yAxis` line. It is always drawn in the chart's axis tick text style (small, in the tick color): `color` colors the line, not this label. For text in your own color, size or weight, add a `label` element at the same value.
 
 ### Marker (`visualElementType: "marker"`)
 

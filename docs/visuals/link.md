@@ -1,6 +1,6 @@
 # Link (`type: "link"`)
 
-A link visual renders a clickable link (or button) that either navigates to another visual **inside the report** by its `id`, or opens an **external URL** in a new tab. It is dataset-free — no `datasetId` needed — and sizes to its content (`flex: 0` by default), so it slots neatly into rows next to other visuals.
+A link visual renders a clickable link (or button) that either navigates to another visual **inside the report** by its `id`, or opens an **external URL** in a new tab. It is dataset-free — no `datasetId` needed — and by default takes just the natural one-line width of its text, so it slots neatly into rows next to other visuals.
 
 Internal navigation does the full journey for you: it switches to the page containing the target, activates any tab (including nested tab groups) that contains it, scrolls the target into view, and briefly flashes it so the reader's eye lands in the right place. See [../links-and-navigation.md](../links-and-navigation.md) for the whole navigation system, including `#hash` links and deep links.
 
@@ -47,9 +47,9 @@ Internal navigation does the full journey for you: it switches to the page conta
 | `label` | `string` | — | The link text. |
 | `text` | `string` | — | Fallback for `label`. If neither is set, the `targetId` (or `href`) is shown as the text. |
 | `linkStyle` | `'link'` \| `'button'` | `'link'` | Render as an inline text link or as a button. |
-| `padding` | `number` | `0` | Inner padding in pixels. |
+| `padding` | `number` | `0` (`link` style); the button's own padding (`button` style) | Inner padding in pixels. The `button` style has built-in padding (6px top/bottom, 14px left/right) that it keeps unless you set `padding`. |
 | `margin` | `number` | `0` | Outer margin in pixels. |
-| `flex` | `number` | `0` | Flex sizing. Defaults to `0` (natural size, vertically centered in the row), unlike most visuals which default to `1`. |
+| `flex` | `number` | natural width | Flex sizing. Unset or `0`, the link is exactly as wide as its text on one line — it neither stretches nor wraps — and is vertically centered in the row. This differs from most visuals, which default to `1`. Any other number is a flex grow factor, as on other visuals. |
 
 ## What clicking does
 
@@ -142,7 +142,8 @@ Give two visuals ids and let each link to the other — handy on long pages.
 - The label falls back through `label` → `text` → `targetId` → `href`, so an unlabeled link shows its raw target — set a `label` for readable reports.
 - Targets must have an `id` on the **visual** itself. Layout containers and pages are not link targets; give an id to a visual inside them instead.
 - Deep links work from outside the report too: opening `report.html#orders-table` navigates to that visual on load. See [../links-and-navigation.md](../links-and-navigation.md).
-- Because `flex` defaults to `0`, a link in a `row` sits at its natural width, vertically centered. Set `flex: 1` if you want it to occupy a full row slot.
+- With `flex` unset (or `0`), a link in a `row` sits at its natural one-line width, vertically centered; a multi-word label is never broken onto several lines. Set `flex: 1` if you want it to occupy a full row slot.
+- A link is not a card: it has no background, border or shadow, and `border`/`shadow` have no effect on it.
 - External links always open in a new tab; there is no same-tab option.
 
 ## Related

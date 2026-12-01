@@ -1,4 +1,5 @@
 import type { Dataset } from "./types";
+import { isDate, printDate, printDatetime } from "./date-utility";
 
 export type TemplateValue =
     | string
@@ -59,8 +60,10 @@ function agg(dataset: Dataset, col: unknown, op: "sum" | "avg" | "min" | "max"):
 
     if (op === "sum") return values.reduce((a, b) => a + b, 0);
     if (op === "avg") return values.reduce((a, b) => a + b, 0) / values.length;
-    if (op === "min") return Math.min(...values);
-    return Math.max(...values);
+    // Reduced in a loop: Math.min(...values) passes one argument per value
+    // and overflows the engine's argument limit on very large columns.
+    if (op === "min") return values.reduce((a, b) => (b < a ? b : a));
+    return values.reduce((a, b) => (b > a ? b : a));
 }
 
 function createHelpers(ctx: TemplateContext) {
@@ -99,21 +102,24 @@ function createHelpers(ctx: TemplateContext) {
         formatCurrency: (value: unknown, symbol: string = "$", digits: number = 2) => {
             const n = toNumber(value);
             if (n === undefined) return "";
-            return `${symbol}${n.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+            // Minus sign before the symbol ("-$90.00"), matching columnFormats.
+            const sign = n < 0 ? "-" : "";
+            return `${sign}${symbol}${Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
         }
     };
 }
 
-function evalUnsafeJsExpression(code: string, ctx: TemplateContext): unknown {
-    // WARNING: This is intentionally UNSAFE. There is no true sandbox in the browser
-    // for arbitrary JS provided by content. This is only for trusted inputs.
-    const datasets = ctx.datasets;
-    const props = ctx.props ?? {};
-    const row = ctx.row ?? {};
-    const helpers = createHelpers(ctx);
+type CompiledExpression = (
+    datasets: Record<string, Dataset>,
+    props: Record<string, unknown>,
+    row: Record<string, unknown>,
+    helpers: ReturnType<typeof createHelpers>
+) => unknown;
 
+/** Compiles an expression; throws a SyntaxError when the code is not valid JavaScript. */
+function compileUnsafeJsExpression(code: string): CompiledExpression {
     // Wrap in parentheses so `a ? b : c` works.
-    const fn = new Function(
+    return new Function(
         "datasets",
         "props",
         "row",
@@ -121,12 +127,18 @@ function evalUnsafeJsExpression(code: string, ctx: TemplateContext): unknown {
         `"use strict";
          const { count, sum, avg, min, max, formatNumber, formatPercent, formatCurrency } = helpers;
          return (${code});`
-    ) as unknown as (
-        datasets: Record<string, Dataset>,
-        props: Record<string, unknown>,
-        row: Record<string, unknown>,
-        helpers: ReturnType<typeof createHelpers>
-    ) => unknown;
+    ) as unknown as CompiledExpression;
+}
+
+function evalUnsafeJsExpression(code: string, ctx: TemplateContext, compiled?: CompiledExpression): unknown {
+    // WARNING: This is intentionally UNSAFE. There is no true sandbox in the browser
+    // for arbitrary JS provided by content. This is only for trusted inputs.
+    const datasets = ctx.datasets;
+    const props = ctx.props ?? {};
+    const row = ctx.row ?? {};
+    const helpers = createHelpers(ctx);
+
+    const fn = compiled ?? compileUnsafeJsExpression(code);
 
     return fn(datasets, props as Record<string, unknown>, row as Record<string, unknown>, helpers);
 }
@@ -135,6 +147,11 @@ function stringifyValue(v: unknown): string {
     if (v == null) return "";
     if (typeof v === "string") return v;
     if (typeof v === "number" || typeof v === "boolean") return String(v);
+    // Dates print like the rest of the library (UTC): the date alone at
+    // midnight, date and time otherwise — not as quoted JSON.
+    if (isDate(v)) {
+        return v.getTime() % 86400000 === 0 ? printDate(v, undefined, true) : printDatetime(v, undefined, true);
+    }
     try {
         return JSON.stringify(v);
     } catch {
@@ -171,14 +188,39 @@ export function renderTemplate(value: TemplateValue | null | undefined, ctx: Tem
 
     if (!template) return "";
 
-    return template.replace(/\{\{([\s\S]*?)\}\}/g, (_m, inner) => {
-        const code = String(inner).trim();
-        if (!code) return "";
-        try {
-            return stringifyValue(evalUnsafeJsExpression(code, ctx));
-        } catch (err) {
-            console.warn("Failed to evaluate template expression", err);
-            return "";
+    let output = "";
+    let position = 0;
+    for (;;) {
+        const open = template.indexOf("{{", position);
+        const firstClose = open < 0 ? -1 : template.indexOf("}}", open + 2);
+        if (firstClose < 0) break;
+        output += template.slice(position, open);
+
+        // A placeholder ends at the first "}}" — unless the expression itself
+        // contains "}}" (a nested object literal, a string), in which case the
+        // text up to there is not valid JavaScript and the next "}}" is tried.
+        let close = firstClose;
+        let code = template.slice(open + 2, close).trim();
+        let compiled: CompiledExpression | undefined;
+        if (code) {
+            for (let candidate = firstClose; candidate >= 0; candidate = template.indexOf("}}", candidate + 1)) {
+                const candidateCode = template.slice(open + 2, candidate).trim();
+                try {
+                    compiled = compileUnsafeJsExpression(candidateCode);
+                    close = candidate;
+                    code = candidateCode;
+                    break;
+                } catch {
+                    // Not a complete expression up to this "}}".
+                }
+            }
+            try {
+                output += stringifyValue(evalUnsafeJsExpression(code, ctx, compiled));
+            } catch (err) {
+                console.warn("Failed to evaluate template expression", err);
+            }
         }
-    });
+        position = close + 2;
+    }
+    return output + template.slice(position);
 }

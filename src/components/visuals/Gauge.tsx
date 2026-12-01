@@ -1,12 +1,16 @@
-import React, { useContext, useMemo, useRef, useState, useEffect } from "react";
-import { arc, scaleLinear, pointer } from "d3";
+import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { arc, scaleLinear } from "d3";
 import { AppContext } from "../context/AppContext";
-import type { ReportVisual, Dataset, ColorProperty } from "../../lib/types";
-import { findColumnIndex } from "../../lib/dataset-utility";
-import { resolveColors, getColor } from "../../lib/color-utility";
-import { FloatingTooltip } from "./Tooltip";
+import type { ReportVisual, ColorProperty } from "../../lib/types";
+import { resolveColors, getColor, DEFAULT_SERIES_COLOR } from "../../lib/color-utility";
+import { isDate } from "../../lib/date-utility";
+import { getCell, resolveColumn, toNumber } from "../../lib/series-utility";
 import { datasetLoadState } from "./dataset-load-state";
 import { useChartExport, ChartExportProps } from "./useChartExport";
+import { ChartFrame, useChartWidth } from "./chart/ChartFrame";
+import { measureText, resolveMargin } from "./chart/axis-layout";
+import { ChartTooltip, type ChartTooltipRow } from "./chart/ChartTooltip";
+import { chartTheme, type ChartMargin } from "./chart/chart-theme";
 
 export interface GaugeRange {
     from?: number | null;
@@ -69,7 +73,258 @@ export interface GaugeProps extends ReportVisual, ChartExportProps {
     chartMargin?: Partial<Record<"top" | "right" | "bottom" | "left", number>>;
 }
 
-const defaultMargin = { top: 20, right: 20, bottom: 20, left: 20 };
+const defaultMargin: ChartMargin = { top: 20, right: 20, bottom: 20, left: 20 };
+
+/** Radius of the needle hub. */
+const HUB_RADIUS = 10;
+const VALUE_FONT_SIZE = 22;
+/** Font size of the unit and range-label lines under the value. */
+const SUB_FONT_SIZE = 16;
+/** Distance between the baselines of the centre text lines. */
+const SUB_LINE_HEIGHT = 18;
+/** The min/max labels are the gauge's scale ticks, so they use the shared tick size. */
+const END_LABEL_FONT_SIZE = chartTheme.tickFontSize;
+/** Smallest scale of the centre text inside the dial before it moves below it. */
+const MIN_INSIDE_SCALE = 0.6;
+/** Smallest scale of the centre text below the dial before lines are dropped. */
+const MIN_BELOW_SCALE = 0.5;
+/**
+ * Text is measured at the regular weight; the centre texts are semi-bold or
+ * bold. The min/max labels are regular, so for them this is spare clearance.
+ */
+const BOLD_WIDTH = 1.1;
+
+/**
+ * Bounding box of a gauge sweep on the unit circle, in SVG directions
+ * (x right, y down), using d3's arc angles (0 = 12 o'clock, clockwise).
+ * The centre is always included because the needle hub sits there.
+ */
+export function arcExtent(startAngle: number, endAngle: number): { xMin: number; xMax: number; yMin: number; yMax: number } {
+    const lo = Math.min(startAngle, endAngle);
+    const hi = Math.max(startAngle, endAngle);
+    if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi - lo >= Math.PI * 2) {
+        return { xMin: -1, xMax: 1, yMin: -1, yMax: 1 };
+    }
+    const points: Array<[number, number]> = [
+        [0, 0],
+        [Math.sin(lo), -Math.cos(lo)],
+        [Math.sin(hi), -Math.cos(hi)]
+    ];
+    // The arc reaches its extremes where it crosses 12, 3, 6 or 9 o'clock.
+    const quarter = Math.PI / 2;
+    for (let k = Math.ceil(lo / quarter); k * quarter <= hi; k++) {
+        points.push([Math.sin(k * quarter), -Math.cos(k * quarter)]);
+    }
+    return {
+        xMin: Math.min(...points.map(p => p[0])),
+        xMax: Math.max(...points.map(p => p[0])),
+        yMin: Math.min(...points.map(p => p[1])),
+        yMax: Math.max(...points.map(p => p[1]))
+    };
+}
+
+/** True when the sweep from `startAngle` to `endAngle` passes through `angle` (d3 arc angles). */
+function sweepCovers(startAngle: number, endAngle: number, angle: number): boolean {
+    const lo = Math.min(startAngle, endAngle);
+    const hi = Math.max(startAngle, endAngle);
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) return true;
+    const turn = Math.PI * 2;
+    // The first angle at or after `lo` that points the same way as `angle`.
+    return lo + ((((angle - lo) % turn) + turn) % turn) <= hi;
+}
+
+/** Top and bottom of line `index` of the centre text, from the top of the block, at scale 1. */
+function lineBox(index: number): { top: number; bottom: number } {
+    if (index === 0) return { top: 0, bottom: VALUE_FONT_SIZE };
+    const baseline = VALUE_FONT_SIZE * 0.8 + SUB_LINE_HEIGHT * index;
+    return { top: baseline - SUB_FONT_SIZE * 0.8, bottom: baseline + SUB_FONT_SIZE * 0.25 };
+}
+
+/** Height of the centre text block with `count` lines, at scale 1. */
+const textBlockHeight = (count: number): number => lineBox(count - 1).bottom;
+
+interface GaugeTextLayout {
+    /** Inside the dial above the hub, or under the dial and its end labels. */
+    placement: "inside" | "below";
+    /** Factor applied to the font sizes and line spacing. */
+    scale: number;
+    /** Top of the text block, relative to the dial centre. */
+    top: number;
+    /** How many of the lines (value, unit, range label) are drawn. */
+    lineCount: number;
+}
+
+interface GaugeLayout {
+    radius: number;
+    centerX: number;
+    centerY: number;
+    /** Null when there is no centre text, or no room for it. */
+    text: GaugeTextLayout | null;
+}
+
+/**
+ * Sizes the dial for its sweep and places the centre text block.
+ *
+ * The text normally sits inside the dial above the needle hub, as wide as
+ * the inner arc allows at that height. When the dial is too small for that
+ * (a narrow container), the text moves below the dial instead, so it never
+ * covers the hub or the bands and never leaves the SVG.
+ */
+function layoutGauge(options: {
+    chartWidth: number;
+    height: number;
+    margin: ChartMargin;
+    extent: ReturnType<typeof arcExtent>;
+    startAngle: number;
+    endAngle: number;
+    thickness: number;
+    /** Room kept under the dial for the min/max labels or the hub. */
+    labelSpace: number;
+    /** Radius of the needle hub; 0 when the needle is hidden. */
+    hubRadius: number;
+    /** Width of each centre text line at scale 1; empty when the value is hidden. */
+    lineWidths: number[];
+}): GaugeLayout {
+    const { chartWidth, height, margin, extent, startAngle, endAngle, thickness, labelSpace, hubRadius, lineWidths } = options;
+    const innerWidth = Math.max(0, chartWidth - margin.left - margin.right);
+    const innerHeight = Math.max(0, height - margin.top - margin.bottom);
+    const xSpan = Math.max(extent.xMax - extent.xMin, 0.001);
+    const ySpan = Math.max(extent.yMax - extent.yMin, 0.001);
+
+    // Largest radius whose sweep fits the plot, keeping `reservedBelow` pixels free under it.
+    const fitRadius = (reservedBelow: number) =>
+        Math.max(0, Math.min(innerWidth / xSpan, (innerHeight - labelSpace - reservedBelow) / ySpan));
+    const dial = (radius: number) => ({
+        radius,
+        centerX: margin.left + innerWidth / 2 - ((extent.xMin + extent.xMax) / 2) * radius,
+        centerY: margin.top - extent.yMin * radius
+    });
+
+    const full = dial(fitRadius(0));
+    const lineCount = lineWidths.length;
+    if (lineCount === 0 || full.radius <= 0) return { ...full, text: null };
+
+    const widest = (count: number) => Math.max(1, ...lineWidths.slice(0, count));
+    const maxWidth = Math.max(0, chartWidth - 8);
+    const natural = textBlockHeight(lineCount);
+
+    // 1. Inside the dial. `reach` is how far from the centre text may go
+    //    before it touches the band.
+    const reach = Math.max(0, full.radius - thickness) - 4;
+    const bandAbove = sweepCovers(startAngle, endAngle, 0);
+    const bandBelow = sweepCovers(startAngle, endAngle, Math.PI);
+    const topLimit = Math.max(2 - full.centerY, bandAbove ? -reach : -Infinity);
+    const bottomLimit = hubRadius > 0
+        ? -(hubRadius + 4)
+        : Math.min(height - full.centerY - 2, bandBelow ? reach : Infinity);
+
+    for (let scale = Math.min(1, maxWidth / widest(lineCount)); scale >= MIN_INSIDE_SCALE; scale -= 0.05) {
+        // Range of block tops at which every line clears the band and the hub.
+        let lowest = topLimit;
+        let highest = bottomLimit - natural * scale;
+        let fits = true;
+        if (bandAbove || bandBelow) {
+            for (let i = 0; i < lineCount; i++) {
+                const halfWidth = (lineWidths[i] * scale) / 2;
+                if (halfWidth >= reach) {
+                    fits = false;
+                    break;
+                }
+                // The inner arc is this far above/below the centre at the line's edges.
+                const arcY = Math.sqrt(reach * reach - halfWidth * halfWidth);
+                const box = lineBox(i);
+                if (bandAbove) lowest = Math.max(lowest, -arcY - box.top * scale);
+                if (bandBelow) highest = Math.min(highest, arcY - box.bottom * scale);
+            }
+        }
+        if (!fits || lowest > highest) continue;
+
+        // Preferred position: the value's baseline half-way up the dial.
+        const preferred = -full.radius * 0.5 - VALUE_FONT_SIZE * 0.8 * scale;
+        return { ...full, text: { placement: "inside", scale, top: Math.min(Math.max(preferred, lowest), highest), lineCount } };
+    }
+
+    // 2. Below the dial and its end labels. The dial gives up some of its
+    //    size for the text, but never more than 30%.
+    const below = dial(Math.max(fitRadius(natural + 6), full.radius * 0.7));
+    const top = extent.yMax * below.radius + labelSpace + 2;
+    const room = height - below.centerY - 2 - top;
+    for (let count = lineCount; count >= 1; count--) {
+        const scale = Math.min(1, room / textBlockHeight(count), maxWidth / widest(count));
+        if (scale >= MIN_BELOW_SCALE) return { ...below, text: { placement: "below", scale, top, lineCount: count } };
+    }
+
+    // No room anywhere: the tooltip still carries the value.
+    return { ...full, text: null };
+}
+
+/**
+ * Places the min and max labels under the two ends of the arc, inside the
+ * SVG. Labels that share a row are kept clear of each other and shrink when
+ * the row is too narrow for both.
+ */
+function layoutEndLabels(options: {
+    minText: string;
+    maxText: string;
+    startAngle: number;
+    endAngle: number;
+    radius: number;
+    thickness: number;
+    centerX: number;
+    centerY: number;
+    chartWidth: number;
+    height: number;
+}): { fontSize: number; min: { x: number; y: number }; max: { x: number; y: number } } | null {
+    const { minText, maxText, startAngle, endAngle, radius, thickness, centerX, centerY, chartWidth, height } = options;
+    const labelRadius = Math.max(0, radius - thickness / 2);
+    const start = { x: Math.sin(startAngle) * labelRadius, y: -Math.cos(startAngle) * labelRadius + 10 };
+    const end = { x: Math.sin(endAngle) * labelRadius, y: -Math.cos(endAngle) * labelRadius + 10 };
+
+    // Horizontal bounds of the SVG, relative to the dial centre.
+    const left = 2 - centerX;
+    const right = chartWidth - centerX - 2;
+    const gap = 8;
+    const naturalMin = measureText(minText, END_LABEL_FONT_SIZE) * BOLD_WIDTH;
+    const naturalMax = measureText(maxText, END_LABEL_FONT_SIZE) * BOLD_WIDTH;
+    const sameRow = Math.abs(start.y - end.y) < END_LABEL_FONT_SIZE;
+    const needed = sameRow ? naturalMin + naturalMax + gap : Math.max(naturalMin, naturalMax);
+    const scale = Math.min(1, (right - left) / Math.max(needed, 1));
+    const fontSize = END_LABEL_FONT_SIZE * scale;
+    if (!(fontSize >= 6)) return null;
+
+    const minWidth = naturalMin * scale;
+    const maxWidth = naturalMax * scale;
+    const clamp = (x: number, width: number) => Math.min(Math.max(x, left + width / 2), right - width / 2);
+    let minX = clamp(start.x, minWidth);
+    let maxX = clamp(end.x, maxWidth);
+
+    if (sameRow) {
+        // Separate the pair around its midpoint, then slide it back inside.
+        const minIsLeft = minX <= maxX;
+        let leftX = minIsLeft ? minX : maxX;
+        let rightX = minIsLeft ? maxX : minX;
+        const leftWidth = minIsLeft ? minWidth : maxWidth;
+        const rightWidth = minIsLeft ? maxWidth : minWidth;
+        const overlap = leftX + leftWidth / 2 + gap * scale - (rightX - rightWidth / 2);
+        if (overlap > 0) {
+            leftX -= overlap / 2;
+            rightX += overlap / 2;
+            const shift = Math.max(0, left - (leftX - leftWidth / 2)) - Math.max(0, rightX + rightWidth / 2 - right);
+            leftX += shift;
+            rightX += shift;
+        }
+        minX = minIsLeft ? leftX : rightX;
+        maxX = minIsLeft ? rightX : leftX;
+    }
+
+    // Labels hang from their y; keep their full height above the bottom edge.
+    const lowestY = height - centerY - 2 - fontSize;
+    return {
+        fontSize,
+        min: { x: minX, y: Math.min(start.y, lowestY) },
+        max: { x: maxX, y: Math.min(end.y, lowestY) }
+    };
+}
 
 export const Gauge: React.FC<GaugeProps> = ({
     enableExport = true,
@@ -108,30 +363,14 @@ export const Gauge: React.FC<GaugeProps> = ({
     chartMargin
 }) => {
     const containerRef = useRef<HTMLDivElement>(null);
-    const [chartWidth, setChartWidth] = useState(width);
-    const [isHovered, setIsHovered] = useState(false);
+    const chartWidth = useChartWidth(containerRef, width);
+    const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
     const [hoveredRangeIndex, setHoveredRangeIndex] = useState<number | null>(null);
-    const [tooltipData, setTooltipData] = useState<{ x: number; y: number; value: number; percent: number } | null>(null);
     const [animatedValue, setAnimatedValue] = useState(minValue);
     const [hasAnimated, setHasAnimated] = useState(false);
 
-    // Handle responsive resizing of the chart container
-    useEffect(() => {
-        if (!containerRef.current) return;
-
-        const resizeObserver = new ResizeObserver((entries) => {
-            if (!entries || entries.length === 0) return;
-            const { width } = entries[0].contentRect;
-            setChartWidth(width);
-        });
-
-        resizeObserver.observe(containerRef.current);
-
-        return () => resizeObserver.disconnect();
-    }, []);
-
     const ctx = useContext(AppContext) || { datasets: {} };
-    const { onContextMenu: onChartContextMenu, exportMenu } = useChartExport({
+    const { onContextMenu, exportMenu } = useChartExport({
         containerRef,
         filename: exportFileName || title || datasetId || 'gauge',
         enableExport,
@@ -139,57 +378,35 @@ export const Gauge: React.FC<GaugeProps> = ({
     });
     const dataset = ctx.datasets[datasetId];
 
-    const resolvedMargin = useMemo(() => ({
-        top: chartMargin?.top ?? defaultMargin.top,
-        right: chartMargin?.right ?? defaultMargin.right,
-        bottom: chartMargin?.bottom ?? defaultMargin.bottom,
-        left: chartMargin?.left ?? defaultMargin.left
-    }), [chartMargin]);
-
+    const resolvedMargin = useMemo(() => resolveMargin(chartMargin, undefined, defaultMargin), [chartMargin]);
     const resolvedColors = useMemo(() => resolveColors(colors), [colors]);
 
+    // The one cell the gauge shows; null when it is missing or not numeric.
     const value = useMemo(() => {
         if (!dataset || !Array.isArray(dataset.data) || dataset.data.length === 0) return null;
 
-        const resolveRowIndex = (index: number, length: number): number => {
-            if (index < 0) return length + index;
-            return index;
-        };
-
-        const resolvedRowIndex = resolveRowIndex(rowIndex, dataset.data.length);
+        // Negative indices count from the end.
+        const resolvedRowIndex = rowIndex < 0 ? dataset.data.length + rowIndex : rowIndex;
         if (resolvedRowIndex < 0 || resolvedRowIndex >= dataset.data.length) return null;
-
-        const colIdx = findColumnIndex(valueColumn, dataset as Dataset);
-        const colName = colIdx !== undefined ? dataset.columns[colIdx] : undefined;
-
         const row = dataset.data[resolvedRowIndex];
         if (row === undefined || row === null) return null;
 
-        let rawValue: any;
-        if (dataset.format === "records" || dataset.format === "record") {
-            if (colName) {
-                rawValue = row[colName];
-            } else if (typeof valueColumn === "string") {
-                rawValue = row[valueColumn];
-            } else {
-                rawValue = row[0];
-            }
-        } else if (dataset.format === "list") {
-            rawValue = row;
-        } else {
-            rawValue = row[colIdx ?? 0];
+        // List format: the row is the value, and valueColumn is ignored.
+        if (typeof row !== "object" || isDate(row)) return toNumber(row);
+
+        const columnIndex = resolveColumn(dataset, valueColumn, 'valueColumn');
+        if (columnIndex !== undefined) return toNumber(getCell(dataset, row, columnIndex));
+        // A record may carry a key the dataset's `columns` does not list.
+        if (typeof valueColumn === "string" && !Array.isArray(row) && Object.prototype.hasOwnProperty.call(row, valueColumn)) {
+            return toNumber(row[valueColumn]);
         }
-
-        const numericValue = Number(rawValue);
-        if (!Number.isFinite(numericValue)) return null;
-
-        return numericValue;
+        return null;
     }, [dataset, valueColumn, rowIndex]);
 
     const formatNumber = (val: number | undefined | null) => {
         if (val === undefined || val === null) return "";
         if (format === "currency") {
-            return `${currencySymbol}${val.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: roundingPrecision })}`;
+            return `${val < 0 ? '-' : ''}${currencySymbol}${Math.abs(val).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: roundingPrecision })}`;
         }
         if (format === "percent") {
             return `${(val * 100).toFixed(roundingPrecision)}%`;
@@ -218,86 +435,22 @@ export const Gauge: React.FC<GaugeProps> = ({
             setAnimatedValue(current);
 
             if (progress < 1) {
-                requestAnimationFrame(animate);
+                frame = requestAnimationFrame(animate);
             } else {
                 setHasAnimated(true);
             }
         };
 
-        requestAnimationFrame(animate);
+        let frame = requestAnimationFrame(animate);
+        return () => cancelAnimationFrame(frame);
     }, [value, minValue, hasAnimated]);
 
-    const containerStyle: React.CSSProperties = {
-        padding: padding ?? 10,
-        margin: margin ?? 0,
-        border: border ? "1px solid var(--dl2-border-main)" : undefined,
-        boxShadow: shadow ? "2px 2px 5px var(--dl2-shadow)" : undefined,
-        minHeight: "200px",
-        minWidth: 0,
-        display: "flex",
-        flexDirection: "column",
-        flex: flex ?? 1,
-        backgroundColor: "var(--dl2-bg-visual)"
-    };
-
-    if (!dataset || value === null) {
-        return (
-            <div
-                ref={containerRef}
-                className="dl2-gauge dl2-visual-container"
-                style={{
-                    ...containerStyle,
-                    justifyContent: "center",
-                    alignItems: "center"
-                }}
-            >
-                {title && <h3 className="dl2-chart-title">{title}</h3>}
-                {description && <p className="dl2-chart-description">{description}</p>}
-                {datasetLoadState(ctx, datasetId) ?? <div className="dl2-chart-empty">No data available.</div>}
-            </div>
-        );
-    }
-
-    const innerWidth = Math.max(0, chartWidth - resolvedMargin.left - resolvedMargin.right);
-    const innerHeight = Math.max(0, height - resolvedMargin.top - resolvedMargin.bottom);
-    const radius = Math.max(0, Math.min(innerWidth / 2, innerHeight * 0.85));
-    const innerRadius = Math.max(0, radius - thickness);
-
-    // For SVG, angles are measured from 3 o'clock going clockwise
-    // We want gauge to go from bottom-left to bottom-right
-    // So we use negative angles (counter-clockwise from 3 o'clock = upward)
-    const angleScale = useMemo(() => {
-        return scaleLinear()
-            .domain([minValue, maxValue])
-            .range([startAngle, endAngle])
-            .clamp(true);
-    }, [minValue, maxValue, startAngle, endAngle]);
-
-    const centerX = resolvedMargin.left + innerWidth / 2;
-    const centerY = resolvedMargin.top + radius;
-
-    const arcGenerator = useMemo(() => {
-        return arc<any>()
-            .innerRadius(innerRadius)
-            .outerRadius(radius);
-    }, [innerRadius, radius]);
-
-    const hoverArcGenerator = useMemo(() => {
-        return arc<any>()
-            .innerRadius(innerRadius - 2)
-            .outerRadius(radius + 4);
-    }, [innerRadius, radius]);
-
-    const clampedValue = Math.min(Math.max(value, minValue), maxValue);
-    const displayValue = hasAnimated ? clampedValue : animatedValue;
-    const valueAngle = angleScale(displayValue);
-    const baseArcPath = arcGenerator({ startAngle, endAngle });
-    const valueArcPath = arcGenerator({ startAngle, endAngle: valueAngle });
+    const clampedValue = Math.min(Math.max(value ?? minValue, minValue), maxValue);
 
     const normalizedRanges = useMemo(() => {
         if (!ranges || ranges.length === 0) return [];
         return ranges
-            .map((range) => {
+            .map((range, paletteIndex) => {
                 // If 'from' is null/undefined, treat it as negative infinity (clamped to minValue later)
                 // If 'to' is null/undefined, treat it as positive infinity (clamped to maxValue later)
                 const fromVal = range.from ?? -Infinity;
@@ -305,6 +458,7 @@ export const Gauge: React.FC<GaugeProps> = ({
 
                 return {
                     ...range,
+                    paletteIndex,
                     originalFrom: range.from,
                     originalTo: range.to,
                     from: Math.max(minValue, fromVal),
@@ -318,14 +472,95 @@ export const Gauge: React.FC<GaugeProps> = ({
                 return a.to - b.to;
             });
     }, [ranges, minValue, maxValue]);
+    type NormalizedRange = (typeof normalizedRanges)[number];
 
     const activeRange = useMemo(() => {
         if (!normalizedRanges.length) return undefined;
         return normalizedRanges.find((range) => clampedValue >= range.from && clampedValue <= range.to);
     }, [normalizedRanges, clampedValue]);
+    const activeLabel = activeRange?.label;
 
-    // D3 arc angles: 0 = 12 o'clock, positive = clockwise
-    // To convert to SVG x/y: x = sin(angle), y = -cos(angle)
+    // The centre text block: the value, then the unit and the active range's label.
+    const textLines = useMemo(() => {
+        if (!showValue) return [];
+        // Drawn in the text colors: the band under the needle carries the range color.
+        const lines = [{ text: formattedValue, size: VALUE_FONT_SIZE, weight: 700, className: "dl2-gauge-value", fill: "var(--dl2-text-main)" }];
+        if (unit) lines.push({ text: unit, size: SUB_FONT_SIZE, weight: 500, className: "dl2-gauge-unit", fill: "var(--dl2-text-secondary)" });
+        if (activeLabel) lines.push({ text: activeLabel, size: SUB_FONT_SIZE, weight: 600, className: "dl2-gauge-status", fill: "var(--dl2-text-secondary)" });
+        return lines.map(line => ({ ...line, width: measureText(line.text, line.size) * BOLD_WIDTH }));
+    }, [showValue, formattedValue, unit, activeLabel]);
+
+    const layout = useMemo(() => layoutGauge({
+        chartWidth,
+        height,
+        margin: resolvedMargin,
+        extent: arcExtent(startAngle, endAngle),
+        startAngle,
+        endAngle,
+        thickness,
+        // Room below the dial for the min/max labels (or just the needle hub).
+        labelSpace: showMinMax ? 30 : 12,
+        hubRadius: showNeedle ? HUB_RADIUS : 0,
+        lineWidths: textLines.map(line => line.width)
+    }), [chartWidth, height, resolvedMargin, startAngle, endAngle, thickness, showMinMax, showNeedle, textLines]);
+
+    const { radius, centerX, centerY } = layout;
+    const innerRadius = Math.max(0, radius - thickness);
+
+    // D3 arc angles: 0 = 12 o'clock, positive = clockwise.
+    const angleScale = useMemo(() => {
+        return scaleLinear()
+            .domain([minValue, maxValue])
+            .range([startAngle, endAngle])
+            .clamp(true);
+    }, [minValue, maxValue, startAngle, endAngle]);
+
+    const arcGenerator = useMemo(() => {
+        return arc<any>()
+            .innerRadius(innerRadius)
+            .outerRadius(radius);
+    }, [innerRadius, radius]);
+
+    const hoverArcGenerator = useMemo(() => {
+        return arc<any>()
+            .innerRadius(Math.max(0, innerRadius - 2))
+            .outerRadius(radius + 4);
+    }, [innerRadius, radius]);
+
+    const endLabels = useMemo(() => {
+        if (!showMinMax) return null;
+        return layoutEndLabels({
+            minText: formatNumber(minValue),
+            maxText: formatNumber(maxValue),
+            startAngle,
+            endAngle,
+            radius,
+            thickness,
+            centerX,
+            centerY,
+            chartWidth,
+            height
+        });
+    }, [showMinMax, minValue, maxValue, format, roundingPrecision, currencySymbol, startAngle, endAngle, radius, thickness, centerX, centerY, chartWidth, height]);
+
+    const hasData = !!dataset && value !== null;
+    const displayValue = hasAnimated ? clampedValue : animatedValue;
+    const valueAngle = angleScale(displayValue);
+    const baseArcPath = arcGenerator({ startAngle, endAngle });
+    const valueArcPath = arcGenerator({ startAngle, endAngle: valueAngle });
+
+    /** Fill for a range band: its own color, else the palette entry for its position in the config. */
+    const rangeFill = (range: { color?: string; paletteIndex: number }): string =>
+        range.color || getColor(resolvedColors, range.paletteIndex, trackColor);
+
+    /** "100+", "< 50" or "50 - 100": how a band's extent is written in the tooltip and the legend. */
+    const rangeText = (range: NormalizedRange, dash: string): string => {
+        if (range.originalFrom != null && range.originalTo == null) return `${formatNumber(range.originalFrom)}+`;
+        if (range.originalFrom == null && range.originalTo != null) return `< ${formatNumber(range.originalTo)}`;
+        return `${formatNumber(range.from)} ${dash} ${formatNumber(range.to)}`;
+    };
+
+    // To convert a d3 arc angle to SVG x/y: x = sin(angle), y = -cos(angle)
     const needleLength = radius * 0.85;
     const needleTipX = Math.sin(valueAngle) * needleLength;
     const needleTipY = -Math.cos(valueAngle) * needleLength;
@@ -339,306 +574,242 @@ export const Gauge: React.FC<GaugeProps> = ({
         y: -Math.sin(valueAngle) * (needleBase / 2)
     };
 
-    // Position min/max labels just past the arc ends
-    const labelRadius = radius - thickness / 2;
-    const startLabelX = Math.sin(startAngle) * labelRadius;
-    const startLabelY = -Math.cos(startAngle) * labelRadius + 10;
-    const endLabelX = Math.sin(endAngle) * labelRadius;
-    const endLabelY = -Math.cos(endAngle) * labelRadius + 10;
-
-    const resolvedValueColor = valueColor || activeRange?.color || getColor(resolvedColors, 0, "#4c9aff");
+    // The value arc and the tooltip swatch take the colour of the band the value sits in.
+    const activeRangeColor = activeRange
+        ? (activeRange.color || (resolvedColors.length ? getColor(resolvedColors, activeRange.paletteIndex) : undefined))
+        : undefined;
+    const resolvedValueColor = valueColor || activeRangeColor || getColor(resolvedColors, 0, DEFAULT_SERIES_COLOR);
     const percentOfRange = maxValue > minValue ? (clampedValue - minValue) / (maxValue - minValue) : 0;
 
-    const centerValueLabelX = 0;
-    const centerValueLabelY = -radius * 0.5;
+    // Centre text block, as placed by the layout.
+    const text = layout.text;
+    const visibleLines = text ? textLines.slice(0, text.lineCount) : [];
+    const textWidth = text ? Math.max(0, ...visibleLines.map(line => line.width)) * text.scale : 0;
+    const textHeight = text ? textBlockHeight(text.lineCount) * text.scale : 0;
 
-    // Determine if needle is in the "danger zone" where it might interfere with text
-    // This is roughly between 10 o'clock and 2 o'clock (-60° to +60° in D3 arc coords)
+    // A needle pointing roughly between 10 and 2 o'clock runs behind text
+    // placed inside the dial; a backdrop keeps the text readable.
     const needleInTextZone = valueAngle > -Math.PI / 3 && valueAngle < Math.PI / 3;
+    const showTextBackdrop = !!text && text.placement === "inside" && showNeedle && needleInTextZone;
 
-    // Calculate background dimensions for value text area
-    const textBgWidth = Math.max(80, formattedValue.length * 14 + 20);
-    const textBgHeight = unit ? (activeRange?.label ? 70 : 50) : (activeRange?.label ? 50 : 30);
-
-    const handleMouseMove = (event: React.MouseEvent<SVGSVGElement, MouseEvent>) => {
-        setIsHovered(true);
-        setTooltipData({
-            x: event.clientX,
-            y: event.clientY,
-            value: clampedValue,
-            percent: percentOfRange
+    const tooltipRows: ChartTooltipRow[] = [{ label: "Position", value: `${(percentOfRange * 100).toFixed(1)}%` }];
+    if (activeRange) {
+        tooltipRows.push({
+            color: activeRangeColor || resolvedValueColor,
+            label: activeRange.label || "Current Range",
+            value: rangeText(activeRange, "–")
         });
-    };
+    }
 
-    const handleMouseLeave = () => {
-        setIsHovered(false);
-        setTooltipData(null);
-    };
+    // Title and description, left-aligned like every other visual, in every state.
+    const header = (
+        <>
+            {title && <h3 className="dl2-chart-title">{title}</h3>}
+            {description && <p className="dl2-chart-description">{description}</p>}
+        </>
+    );
+
+    const legend = showLegend && normalizedRanges.length > 0 ? (
+        // Same keys as the shared legend (dl2-visual-legend-*): size, gaps, swatch
+        // and text colors come from the stylesheet. Centred, like the dial.
+        <div
+            className="dl2-gauge-legend dl2-visual-legend"
+            style={{
+                display: "flex",
+                flexWrap: "wrap",
+                justifyContent: "center",
+                paddingTop: "12px",
+                marginTop: "auto",
+                width: "100%"
+            }}
+        >
+            {[...normalizedRanges].reverse().map((range, i) => {
+                const isActive = activeRange === range;
+
+                return (
+                    <div
+                        key={`${range.from}-${range.to}-${i}`}
+                        className={`dl2-visual-legend-item dl2-gauge-legend-item${isActive ? " dl2-gauge-legend-item--active" : ""}`}
+                        style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            // The band the value sits in is the emphasised key.
+                            fontWeight: isActive ? 600 : undefined,
+                            color: isActive ? "var(--dl2-text-main)" : undefined
+                        }}
+                    >
+                        <span
+                            className="dl2-visual-legend-swatch"
+                            style={{ background: rangeFill(range), display: "inline-block" }}
+                        />
+                        <span className="dl2-visual-legend-label">
+                            {range.label ? `${range.label} ` : ""}
+                            <span className="dl2-visual-legend-value" style={{ fontWeight: 400 }}>({rangeText(range, "-")})</span>
+                        </span>
+                    </div>
+                );
+            })}
+        </div>
+    ) : null;
 
     return (
-        <div
-            ref={containerRef} onContextMenu={onChartContextMenu}
-            className="dl2-gauge dl2-visual-container"
-            style={containerStyle}
+        <ChartFrame
+            className="dl2-gauge"
+            containerRef={containerRef}
+            onContextMenu={onContextMenu}
+            padding={padding}
+            margin={margin}
+            border={border}
+            shadow={shadow}
+            flex={flex}
+            minHeight="200px"
+            style={hasData ? undefined : { justifyContent: "center" }}
+            emptyState={hasData ? undefined : (
+                <>
+                    {header}
+                    {datasetLoadState(ctx, datasetId) ?? <div className="dl2-chart-empty">No data available.</div>}
+                </>
+            )}
+            legend={legend}
+            footer={exportMenu}
         >
-            {title && <h3 className="dl2-chart-title" style={{ textAlign: "center", marginBottom: 4 }}>{title}</h3>}
-            {description && <p className="dl2-chart-description" style={{ textAlign: "center", marginTop: 0 }}>{description}</p>}
+            {header}
 
-            <div style={{ flex: 1, width: "100%", minHeight: 0, position: "relative" }}>
-                <svg
-                    className="dl2-chart-svg"
-                    width="100%"
-                    height={height}
-                    viewBox={`0 0 ${chartWidth} ${height}`}
-                    role="img"
-                    aria-label={title ?? "Gauge"}
-                    style={{ display: "block", maxWidth: "100%" }}
-                    onMouseMove={handleMouseMove}
-                    onMouseLeave={handleMouseLeave}
-                >
-                    <g transform={`translate(${centerX}, ${centerY})`}>
-                        {/* Base track */}
-                        {!normalizedRanges.length && baseArcPath && (
-                            <path d={baseArcPath} fill={trackColor} opacity={0.25} />
-                        )}
+            <svg
+                className="dl2-chart-svg"
+                width="100%"
+                height={height}
+                viewBox={`0 0 ${chartWidth} ${height}`}
+                role="img"
+                aria-label={title ?? "Gauge"}
+                style={{ display: "block", maxWidth: "100%" }}
+                onMouseMove={(event) => setHover({ x: event.clientX, y: event.clientY })}
+                onMouseLeave={() => setHover(null)}
+            >
+                <g transform={`translate(${centerX}, ${centerY})`}>
+                    {/* Base track */}
+                    {!normalizedRanges.length && baseArcPath && (
+                        <path d={baseArcPath} fill={trackColor} opacity={0.25} />
+                    )}
 
-                        {/* Range bands */}
-                        {normalizedRanges.map((range, index) => {
-                            const isRangeHovered = hoveredRangeIndex === index;
-                            const generator = isRangeHovered ? hoverArcGenerator : arcGenerator;
-                            const rangePath = generator({
-                                startAngle: angleScale(range.from),
-                                endAngle: angleScale(range.to)
-                            });
+                    {/* Range bands */}
+                    {normalizedRanges.map((range, index) => {
+                        const isRangeHovered = hoveredRangeIndex === index;
+                        const generator = isRangeHovered ? hoverArcGenerator : arcGenerator;
+                        const rangePath = generator({
+                            startAngle: angleScale(range.from),
+                            endAngle: angleScale(range.to)
+                        });
 
-                            if (!rangePath) return null;
-                            const fill = range.color || getColor(resolvedColors, index, trackColor);
+                        if (!rangePath) return null;
 
-                            return (
-                                <path
-                                    key={`${range.from}-${range.to}-${index}`}
-                                    d={rangePath}
-                                    fill={fill}
-                                    opacity={isRangeHovered ? 1 : 0.85}
-                                    style={{
-                                        cursor: "pointer",
-                                        transition: "all 0.15s ease-out",
-                                        filter: isRangeHovered ? "brightness(1.1)" : "none"
-                                    }}
-                                    onMouseEnter={() => setHoveredRangeIndex(index)}
-                                    onMouseLeave={() => setHoveredRangeIndex(null)}
-                                />
-                            );
-                        })}
-
-                        {/* Value arc - only shown when no ranges are defined */}
-                        {!normalizedRanges.length && valueArcPath && (
-                            <path
-                                d={valueArcPath}
-                                fill={resolvedValueColor}
-                                opacity={isHovered ? 0.9 : 1}
-                                style={{ transition: "opacity 0.2s" }}
-                            />
-                        )}
-
-                        {/* Needle */}
-                        {showNeedle && (
-                            <g>
-                                <polygon
-                                    points={`${needleLeft.x},${needleLeft.y} ${needleRight.x},${needleRight.y} ${needleTipX},${needleTipY}`}
-                                    fill={needleColor}
-                                />
-                                <circle cx={0} cy={0} r={10} fill={needleColor} />
-                                <circle cx={0} cy={0} r={5} fill="var(--dl2-bg-visual)" />
-                            </g>
-                        )}
-
-                        {/* Value text - positioned below the center */}
-                        {showValue && needleInTextZone && (
-                            <rect
-                                x={centerValueLabelX - textBgWidth / 2}
-                                y={centerValueLabelY - 18}
-                                width={textBgWidth}
-                                height={textBgHeight}
-                                rx={6}
-                                ry={6}
-                                fill="var(--dl2-bg-visual)"
-                                opacity={0.85}
-                            />
-                        )}
-                        {showValue && (
-                            <text
-                                x={centerValueLabelX}
-                                y={centerValueLabelY}
-                                textAnchor="middle"
-                                fontSize={22}
-                                fontWeight={700}
-                                fill={resolvedValueColor}
-                                className="dl2-gauge-value"
-                            >
-                                {formattedValue}
-                            </text>
-                        )}
-                        {showValue && unit && (
-                            <text
-                                x={centerValueLabelX}
-                                y={centerValueLabelY + 18}
-                                textAnchor="middle"
-                                fontSize={16}
-                                fontWeight={500}
-                                fill={resolvedValueColor}
-                                className="dl2-gauge-unit"
-                            >
-                                {unit}
-                            </text>
-                        )}
-                        {showValue && activeRange?.label && (
-                            <text
-                                x={centerValueLabelX}
-                                y={centerValueLabelY + (unit ? 36 : 18)}
-                                textAnchor="middle"
-                                fontSize={16}
-                                fontWeight={600}
-                                fill={resolvedValueColor}
-                                className="dl2-gauge-status"
-                            >
-                                {activeRange.label}
-                            </text>
-                        )}
-
-                        {/* Min/Max labels */}
-                        {showMinMax && (
-                            <>
-                                <text
-                                    x={startLabelX}
-                                    y={startLabelY}
-                                    textAnchor="middle"
-                                    dominantBaseline="hanging"
-                                    fontSize={16}
-                                    fontWeight={600}
-                                    style={{ fill: "var(--dl2-text-main)" }}
-                                    className="dl2-gauge-minmax"
-                                >
-                                    {formatNumber(minValue)}
-                                </text>
-                                <text
-                                    x={endLabelX}
-                                    y={endLabelY}
-                                    textAnchor="middle"
-                                    dominantBaseline="hanging"
-                                    fontSize={16}
-                                    fontWeight={600}
-                                    style={{ fill: "var(--dl2-text-main)" }}
-                                    className="dl2-gauge-minmax"
-                                >
-                                    {formatNumber(maxValue)}
-                                </text>
-                            </>
-                        )}
-                    </g>
-                </svg>
-                {tooltipData && (
-                    <FloatingTooltip
-                        left={tooltipData.x}
-                        top={tooltipData.y}
-                        content={
-                            <>
-                                <div style={{ fontWeight: 600, marginBottom: 4 }}>Value: {formattedValue}</div>
-                                <div style={{ marginBottom: 4 }}>Position: {(tooltipData.percent * 100).toFixed(1)}%</div>
-                                {activeRange && (
-                                    <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
-                                        <span
-                                            style={{
-                                                display: "inline-block",
-                                                width: 10,
-                                                height: 10,
-                                                borderRadius: 2,
-                                                backgroundColor: activeRange.color || resolvedValueColor
-                                            }}
-                                        />
-                                        <span style={{ fontWeight: 600, color: activeRange.color || resolvedValueColor }}>
-                                            {activeRange.label || "Current Range"}
-                                        </span>
-                                        <span style={{ color: "var(--dl2-text-muted)" }}>
-                                            {
-                                                (activeRange as any).originalFrom != null && (activeRange as any).originalTo == null
-                                                ? `(${formatNumber((activeRange as any).originalFrom)}+)`
-                                                : (activeRange as any).originalFrom == null && (activeRange as any).originalTo != null
-                                                    ? `(< ${formatNumber((activeRange as any).originalTo)})`
-                                                    : `(${formatNumber(activeRange.from)} – ${formatNumber(activeRange.to)})`
-                                            }
-                                        </span>
-                                    </div>
-                                )}
-                                <div style={{ color: "var(--dl2-text-muted)", fontSize: 11 }}>
-                                    Scale: {formatNumber(minValue)} – {formatNumber(maxValue)}
-                                </div>
-                            </>
-                        }
-                    />
-                )}
-            </div>
-
-            {/* Legend */}
-            {showLegend && normalizedRanges.length > 0 && (
-                <div style={{
-                    display: "flex",
-                    flexWrap: "wrap",
-                    justifyContent: "center",
-                    gap: "16px",
-                    paddingTop: "12px",
-                    marginTop: "auto",
-                    width: "100%"
-                }}>
-                    {[...normalizedRanges].reverse().map((range, i) => {
-                        // Original index is needed for consistent coloring if colors are array-based
-                        // normalizedRanges is sorted descending (large-to-small)
-                        // So the mirrored index is:
-                        const originalIndex = normalizedRanges.length - 1 - i;
-                        const isActive = activeRange === range;
-                        const color = range.color || getColor(resolvedColors, originalIndex, trackColor);
-                        
-                        let rangeText = "";
-                        if ((range as any).originalFrom != null && (range as any).originalTo == null) {
-                            rangeText = `${formatNumber((range as any).originalFrom)}+`;
-                        } else if ((range as any).originalFrom == null && (range as any).originalTo != null) {
-                            rangeText = `< ${formatNumber((range as any).originalTo)}`;
-                        } else {
-                            rangeText = `${formatNumber(range.from)} - ${formatNumber(range.to)}`;
-                        }
-                        
                         return (
-                            <div 
-                                key={`${range.from}-${range.to}`} 
-                                style={{ 
-                                    display: "flex", 
-                                    alignItems: "center", 
-                                    fontSize: "12px",
-                                    opacity: isActive ? 1 : 0.5,
-                                    fontWeight: isActive ? 600 : 400,
-                                    color: isActive ? "var(--dl2-text-main)" : "var(--dl2-text-muted)",
-                                    transition: "all 0.2s"
+                            <path
+                                key={`${range.from}-${range.to}-${index}`}
+                                d={rangePath}
+                                fill={rangeFill(range)}
+                                opacity={isRangeHovered ? 1 : 0.85}
+                                style={{
+                                    cursor: "pointer",
+                                    transition: "all 0.15s ease-out",
+                                    filter: isRangeHovered ? "brightness(1.1)" : "none"
                                 }}
-                            >
-                                <span style={{
-                                    display: "inline-block",
-                                    width: 8,
-                                    height: 8,
-                                    borderRadius: "50%",
-                                    backgroundColor: color,
-                                    marginRight: 6,
-                                    boxShadow: isActive ? `0 0 0 2px var(--dl2-bg-visual), 0 0 0 4px ${color}` : "none"
-                                }} />
-                                <span>
-                                    {range.label ? `${range.label} ` : ""}
-                                    <span style={{ opacity: 0.85 }}>({rangeText})</span>
-                                </span>
-                            </div>
+                                onMouseEnter={() => setHoveredRangeIndex(index)}
+                                onMouseLeave={() => setHoveredRangeIndex(null)}
+                            />
                         );
                     })}
-                </div>
+
+                    {/* Value arc - only shown when no ranges are defined */}
+                    {!normalizedRanges.length && valueArcPath && (
+                        <path
+                            d={valueArcPath}
+                            fill={resolvedValueColor}
+                            opacity={hover ? 0.9 : 1}
+                            style={{ transition: "opacity 0.2s" }}
+                        />
+                    )}
+
+                    {/* Needle */}
+                    {showNeedle && (
+                        <g>
+                            <polygon
+                                points={`${needleLeft.x},${needleLeft.y} ${needleRight.x},${needleRight.y} ${needleTipX},${needleTipY}`}
+                                fill={needleColor}
+                            />
+                            <circle cx={0} cy={0} r={HUB_RADIUS} fill={needleColor} />
+                            <circle cx={0} cy={0} r={HUB_RADIUS / 2} fill={chartTheme.surfaceColor} />
+                        </g>
+                    )}
+
+                    {/* Centre text: value, unit and the active range's label */}
+                    {text && showTextBackdrop && (
+                        <rect
+                            x={-textWidth / 2 - 8}
+                            y={text.top - 4}
+                            width={textWidth + 16}
+                            height={textHeight + 8}
+                            rx={6}
+                            ry={6}
+                            fill={chartTheme.surfaceColor}
+                            opacity={0.85}
+                        />
+                    )}
+                    {text && visibleLines.map((line, index) => (
+                        <text
+                            key={line.className}
+                            x={0}
+                            y={text.top + (VALUE_FONT_SIZE * 0.8 + SUB_LINE_HEIGHT * index) * text.scale}
+                            textAnchor="middle"
+                            fontSize={line.size * text.scale}
+                            fontWeight={line.weight}
+                            // A configured `valueColor` is documented to color the centre text, so it still does.
+                            fill={valueColor || line.fill}
+                            className={line.className}
+                        >
+                            {line.text}
+                        </text>
+                    ))}
+
+                    {/* Min/Max labels */}
+                    {endLabels && (
+                        <>
+                            <text
+                                x={endLabels.min.x}
+                                y={endLabels.min.y}
+                                textAnchor="middle"
+                                dominantBaseline="hanging"
+                                fontSize={endLabels.fontSize}
+                                fill={chartTheme.tickTextColor}
+                                className="dl2-gauge-minmax dl2-axis-tick-text"
+                            >
+                                {formatNumber(minValue)}
+                            </text>
+                            <text
+                                x={endLabels.max.x}
+                                y={endLabels.max.y}
+                                textAnchor="middle"
+                                dominantBaseline="hanging"
+                                fontSize={endLabels.fontSize}
+                                fill={chartTheme.tickTextColor}
+                                className="dl2-gauge-minmax dl2-axis-tick-text"
+                            >
+                                {formatNumber(maxValue)}
+                            </text>
+                        </>
+                    )}
+                </g>
+            </svg>
+
+            {hover && (
+                <ChartTooltip
+                    x={hover.x}
+                    y={hover.y}
+                    title={`Value: ${formattedValue}`}
+                    rows={tooltipRows}
+                    footnote={`Scale: ${formatNumber(minValue)} – ${formatNumber(maxValue)}`}
+                />
             )}
-            {exportMenu}
-        </div>
+        </ChartFrame>
     );
 };

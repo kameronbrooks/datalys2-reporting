@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="author" content="Design reference">
+    <meta name="last-updated" content="2026-11-30">
+    <title>Datalys2 - Design reference</title>
+    <link rel="stylesheet" href="http://localhost:8080/dl2-style.css">
+</head>
+<body>
+    <div id="root"></div>
+
+    <script id="report-data" type="application/json">
+    {
+        "pages": [
+            {
+                "title": "Overview",
+                "description": "Reference page for the 0.6.0 look: every visual here uses the default padding, gap and series colors.",
+                "rows": [
+                    {
+                        "type": "layout",
+                        "direction": "grid",
+                        "columns": 4,
+                        "children": [
+                            { "type": "kpi", "datasetId": "summary", "valueColumn": "Revenue", "comparisonColumn": "RevenuePrev", "comparisonText": "last month", "format": "currency", "title": "Revenue" },
+                            { "type": "kpi", "datasetId": "summary", "valueColumn": "Orders", "comparisonColumn": "OrdersPrev", "comparisonText": "last month", "title": "Orders" },
+                            { "type": "kpi", "datasetId": "summary", "valueColumn": "ReturnRate", "comparisonColumn": "ReturnRatePrev", "comparisonText": "last month", "format": "percent", "roundingPrecision": 1, "goodDirection": "lower", "title": "Return rate" },
+                            { "type": "kpi", "datasetId": "summary", "valueColumn": "Satisfaction", "format": "percent", "roundingPrecision": 0, "title": "Satisfaction", "description": "Survey, trailing 30 days" }
+                        ]
+                    },
+                    {
+                        "type": "layout",
+                        "title": "Trends",
+                        "direction": "grid",
+                        "columns": 2,
+                        "children": [
+                            {
+                                "type": "line",
+                                "datasetId": "monthly",
+                                "xColumn": "Month",
+                                "yColumns": ["Online", "Stores"],
+                                "title": "Revenue by channel",
+                                "description": "Monthly, USD",
+                                "smooth": true,
+                                "height": 300
+                            },
+                            {
+                                "type": "area",
+                                "datasetId": "monthly",
+                                "xColumn": "Month",
+                                "yColumns": ["OnTime"],
+                                "title": "On-time delivery",
+                                "description": "Percent of orders, target 90",
+                                "height": 300,
+                                "minY": 70,
+                                "maxY": 100,
+                                "fillOpacity": 0.14,
+                                "threshold": { "value": 90, "passColor": "#0a9d2a", "failColor": "#dc3c3d" }
+                            }
+                        ]
+                    },
+                    {
+                        "type": "layout",
+                        "title": "Breakdown",
+                        "direction": "grid",
+                        "columns": 3,
+                        "children": [
+                            {
+                                "type": "clusteredBar",
+                                "datasetId": "regions",
+                                "xColumn": "Region",
+                                "yColumns": ["Q3", "Q4"],
+                                "title": "Units by region",
+                                "height": 280
+                            },
+                            {
+                                "type": "stackedBar",
+                                "datasetId": "monthly",
+                                "xColumn": "Month",
+                                "yColumns": ["Online", "Stores"],
+                                "title": "Revenue mix",
+                                "height": 280
+                            },
+                            {
+                                "type": "pie",
+                                "datasetId": "categories",
+                                "categoryColumn": "Category",
+                                "valueColumn": "Units",
+                                "title": "Units by category",
+                                "height": 280
+                            }
+                        ]
+                    },
+                    {
+                        "type": "layout",
+                        "title": "Detail",
+                        "direction": "row",
+                        "children": [
+                            {
+                                "type": "table",
+                                "id": "design-orders",
+                                "datasetId": "orders",
+                                "title": "Recent orders",
+                                "pageSize": 6,
+                                "columnFormats": { "Amount": "currency" }
+                            }
+                        ]
+                    }
+                ]
+            },
+            {
+                "title": "Second page",
+                "rows": [
+                    {
+                        "type": "layout",
+                        "direction": "row",
+                        "children": [
+                            { "type": "card", "title": "Tabs", "text": "This page exists to show the page tabs." }
+                        ]
+                    }
+                ]
+            }
+        ],
+        "datasets": {
+            "summary": {
+                "format": "records",
+                "columns": ["Revenue", "RevenuePrev", "Orders", "OrdersPrev", "ReturnRate", "ReturnRatePrev", "Satisfaction"],
+                "data": [
+                    { "Revenue": 184250, "RevenuePrev": 171900, "Orders": 2318, "OrdersPrev": 2402, "ReturnRate": 0.041, "ReturnRatePrev": 0.048, "Satisfaction": 0.92 }
+                ]
+            },
+            "monthly": {
+                "format": "table",
+                "columns": ["Month", "Online", "Stores", "OnTime"],
+                "data": [
+                    ["Jan", 58200, 41100, 93],
+                    ["Feb", 61400, 39800, 91],
+                    ["Mar", 66900, 42300, 88],
+                    ["Apr", 71200, 40900, 84],
+                    ["May", 75800, 43600, 89],
+                    ["Jun", 82300, 44100, 92],
+                    ["Jul", 88900, 45200, 94],
+                    ["Aug", 86100, 47800, 95],
+                    ["Sep", 93400, 46300, 91],
+                    ["Oct", 101200, 48900, 87],
+                    ["Nov", 112600, 52400, 90],
+                    ["Dec", 124900, 59350, 93]
+                ]
+            },
+            "regions": {
+                "format": "table",
+                "columns": ["Region", "Q3", "Q4"],
+                "data": [
+                    ["North", 412, 468],
+                    ["South", 356, 391],
+                    ["East", 498, 455],
+                    ["West", 301, 372]
+                ]
+            },
+            "categories": {
+                "format": "table",
+                "columns": ["Category", "Units"],
+                "data": [
+                    ["Strollers", 412],
+                    ["Car seats", 318],
+                    ["Cribs", 204],
+                    ["Monitors", 167],
+                    ["Carriers", 121]
+                ]
+            },
+            "orders": {
+                "format": "table",
+                "columns": ["Order", "Date", "Customer", "Region", "Items", "Amount"],
+                "dtypes": ["str", "date", "str", "str", "int", "float"],
+                "data": [
+                    ["SO-10492", "2026-11-28", "Northwind Kids", "North", 12, 1840.5],
+                    ["SO-10491", "2026-11-28", "Little Harbor", "East", 4, 612],
+                    ["SO-10490", "2026-11-27", "Maple & Moss", "West", 9, 1375.25],
+                    ["SO-10489", "2026-11-27", "Tiny Trails", "South", 2, 289.99],
+                    ["SO-10488", "2026-11-26", "Bright Nest", "North", 15, 2410],
+                    ["SO-10487", "2026-11-26", "Cradle Co.", "East", 6, 954.4],
+                    ["SO-10486", "2026-11-25", "Sprout Supply", "West", 3, 431.75],
+                    ["SO-10485", "2026-11-25", "Northwind Kids", "North", 8, 1199]
+                ]
+            }
+        }
+    }
+    </script>
+    <script src="http://localhost:8080/datalys2-reports.min.js"></script>
+</body>
+</html>

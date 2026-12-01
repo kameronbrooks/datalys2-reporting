@@ -2,7 +2,7 @@
 
 Modals display additional detail in an overlay without leaving the current page. A modal is a full-fledged mini-page: its `rows` hold the same layouts and visuals as report pages, so a modal can contain tables, charts, cards, tab groups — anything. Modals are defined once in the global `modals` array and can be opened from several kinds of triggers.
 
-There are three ways to open a modal: a hover **expand icon** on any element (`modalId`), a dedicated **trigger button** (`type: "modal"`), and **row-detail modals** on tables and checklists (`rowModal` / `rowModalId`) — where cards inside the modal can reference the clicked row via `{{ row.* }}` templates. Clicking outside the modal (or its × button) closes it.
+There are three ways to open a modal: a hover **expand icon** on any element (`modalId`), a dedicated **trigger button** (`type: "modal"`), and **row-detail modals** on tables and checklists (`rowModal` / `rowModalId`) — where cards inside the modal can reference the clicked row via `{{ row.* }}` templates. A modal closes with its × button, the **Esc** key, or a click on the dimmed backdrop.
 
 ## Minimal example
 
@@ -78,7 +78,7 @@ There are three ways to open a modal: a hover **expand icon** on any element (`m
 
 ### 1. `modalId` on any element (hover expand icon)
 
-Add `modalId` to any layout or visual element. Hovering the element reveals an expand icon in its top-right corner; clicking the icon opens the referenced modal.
+Add `modalId` to any layout or visual element. Hovering the element reveals an expand icon in its top-right corner; clicking the icon opens the referenced modal. The icon also appears when keyboard focus is on or inside the element, and it is always visible on touch screens, where there is no hover.
 
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|
@@ -98,7 +98,7 @@ Place a dedicated button anywhere a visual can go. The element references a glob
 
 ### 3. Row-detail modals (tables and checklists)
 
-Tables and checklists can open a modal for a clicked row — double-click the row, or right-click → **Open details**.
+Tables and checklists can open a modal for a row — double-click the row, focus it and press **Enter**, or right-click → **Open details**. Calendar events work the same way (see [Calendar](visuals/calendar.md#event-detail-modals)).
 
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|
@@ -309,6 +309,15 @@ Tables and checklists can open a modal for a clicked row — double-click the ro
 }
 ```
 
+## While a modal is open
+
+- **Closing.** The × button, **Esc**, or a click on the backdrop. A press that starts inside the modal and ends on the backdrop — dragging to select text, for example — does not close it.
+- **Focus.** Focus moves into the modal when it opens, **Tab** cycles through the controls inside it, and focus returns to the control that opened it when it closes.
+- **The page behind does not scroll.** A modal taller than the window scrolls inside itself.
+- **Modals stack.** A row-detail modal opened from a table inside a modal opens on top of it; **Esc** closes the top one only. A menu open inside a modal takes **Esc** first.
+
+See [Keyboard Access](keyboard.md) for the keys of every control.
+
 ## Tips & gotchas
 
 - **Unknown modal ids warn.** Opening a modal id that is not defined logs `[datalys2] Modal "<id>" not found.`; the load-time validator also warns about `modalId` / `rowModalId` / modal-trigger references that do not match any entry in `modals` (inline-`rows` triggers are exempt).
@@ -322,6 +331,7 @@ Tables and checklists can open a modal for a clicked row — double-click the ro
 
 ## Related
 
+- [Keyboard Access](keyboard.md) — every control's keys
 - [Templates & Expressions](templates-and-expressions.md) — the `{{ row.* }}` template engine
 - [Table](visuals/table.md) and [Checklist](visuals/checklist.md) — row-modal interactions in context
 - [Pages & Layouts](pages-and-layouts.md) — the layout structure modal `rows` reuse

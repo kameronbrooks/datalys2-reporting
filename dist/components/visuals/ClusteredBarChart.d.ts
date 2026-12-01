@@ -14,7 +14,7 @@ export interface ClusteredBarChartProps extends ReportVisual, ChartExportProps {
     title?: string;
     width?: number;
     height?: number;
-    /** Minimum value for the Y-axis. Defaults to 0. */
+    /** Minimum value for the Y-axis. Defaults to 0, or lower when the data is negative. */
     minY?: number;
     /** Maximum value for the Y-axis. If not provided, calculated from data. */
     maxY?: number;

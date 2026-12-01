@@ -80,9 +80,9 @@ Requires a dataset.
 
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|
-| `color` | `string \| string[]` | `tableau10` | Category palette: a d3 scheme name (`"set2"`, `"viridis"`, ...), a single color, or a color array. Categories are colored in order of first appearance. |
-| `showLegend` | `boolean` | `true` when `categoryColumn` is set | Show the collapsible category legend below the calendar. |
-| `legendTitle` | `string` | `"Legend"` | Legend header text. |
+| `color` | `string \| string[]` | theme series colors | Category palette: a d3 scheme name (`"set2"`, `"viridis"`, ...), a single color, or a color array. Categories are colored in order of first appearance. Unset, categories take the theme's eight series colors in order, repeating after the eighth (see [Theming](../theming.md)); `"tableau10"` gives the palette that was the default before 0.6.0. |
+| `showLegend` | `boolean` | `true` when `categoryColumn` is set | Show the category legend below the calendar: a wrapping row of color keys, one per category. |
+| `legendTitle` | `string` | — | Heading shown before the legend keys. Unset, the legend has no heading. |
 
 ### Event detail modals
 
@@ -109,8 +109,10 @@ Identical semantics to [table row modals](table.md):
 
 - **Toolbar:** `◀` `▶` step by one month/week/day; **Today** jumps to the current date; the segmented **Month | Week | Day** switcher changes views.
 - **Month view:** a full month grid. Clicking a day number (or a "+N more" overflow button) drills into that day's **day view**. Multi-day events render as bars spanning the days they cover; bars clipped by the week edge get squared corners and a `«` marker on continuation rows.
-- **Week/day views:** an all-day bar section on top, and a scrollable hour grid below. Overlapping timed events are laid out side-by-side. In week view, clicking a day header drills into day view. A red line marks the current time on today's column (UTC — see below), and the grid auto-scrolls to the first event.
+- **Week/day views:** an all-day bar section on top, and a scrollable hour grid below. Overlapping timed events are laid out side-by-side. In week view, clicking a day header drills into day view. A red line marks the current time on today's column (UTC — see below), and the grid auto-scrolls to the first event — including when the events arrive later from a remote dataset (later auto-refreshes leave the scroll position alone).
+- **Hovering an event** shows the same tooltip the charts use: the event title, a **When** row with its date or date/time range, a row for the category column (the category name beside its color swatch) when `categoryColumn` is set, and a "Double-click or press Enter to open details" footnote when row modals are enabled.
 - **Right-click** anywhere for: Open details (on an event), Go to today, view switching, and **Reset view**.
+- **Keyboard:** day numbers (month view) and day headers (week view) are Tab stops that open the day with **Enter** or **Space**. With row modals enabled, each event is a Tab stop too: focusing it shows its tooltip and **Enter** opens its details. See [Keyboard Access](../keyboard.md).
 
 ## Single-date vs start/end mapping
 
@@ -132,7 +134,7 @@ Declare your columns as `date` or `datetime` for reliable behavior — the valid
 
 All calendar math and all displayed times use **UTC**, matching how dates render everywhere else in the library (date-only strings parse as UTC midnight). This guarantees the calendar never disagrees with a table showing the same dataset. Consequence: the "today" highlight and the current-time line reflect the UTC date/time, which can differ from the reader's wall clock near midnight in distant timezones.
 
-⚠️ Per JavaScript `Date` semantics, datetime strings **without a zone** (`"2026-08-03T09:00:00"`) parse as *local* time — on the hour grid they would shift by the viewer's UTC offset. Always include a `Z` or an explicit offset (`"2026-08-03T09:00:00Z"`); see the timezone note in [Datasets](../datasets.md).
+Datetime strings **without a zone** (`"2026-08-03T09:00:00"`) are read as UTC, so every viewer sees the event at 9:00 on the hour grid whatever their own timezone. Strings with a `Z` or an explicit offset (`"2026-08-03T09:00:00-05:00"`) keep their meaning and are shown at the equivalent UTC time; see the timezone note in [Datasets](../datasets.md).
 
 ## Examples
 
@@ -223,6 +225,7 @@ All calendar math and all displayed times use **UTC**, matching how dates render
 - **Multi-day bars repeat per week row**: a three-week event shows one bar per week, with squared edges and a `«` marker where it continues from a previous row.
 - **"+N more" opens day view** rather than a popover — the day view is the full-detail surface.
 - **An overnight event ending at exactly midnight** (e.g. 22:00 → 00:00) occupies only the starting day, as you'd expect.
+- **Short late-evening events stay on their own day.** A point-in-time or very short event is drawn as a small block so it stays readable, but the block never extends past midnight into the next day's column.
 - **Only the active view persists** (month/week/day). The anchor date deliberately resets to `defaultDate`/today on reload so readers don't get stranded weeks in the past.
 - **`maxEventsPerDay` counts lanes, not events**: a spanning bar occupies its lane across every day it covers.
 - Give the visual an `id` for view persistence and link anchors, as with every visual.

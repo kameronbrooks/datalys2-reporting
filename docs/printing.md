@@ -15,7 +15,7 @@ Reports print without any configuration: press Ctrl+P (Cmd+P) or use your browse
 | Calendar `+N more` overflow | Every event, no overflow buttons |
 | Scrolling table bodies and calendar grids (`maxHeight`) | Full height, no scrollbars |
 
-**The palette is forced to light.** Theme colors follow the reader's OS via `prefers-color-scheme`, and that query matches when printing too — so a reader on a dark OS would otherwise print pale grey text onto white paper. Print styles pin the light palette regardless of theme. Status colors (checklist states, conditional formats, calendar event tags) are preserved with `print-color-adjust: exact`.
+**The palette is forced to light.** Theme colors follow the reader's OS via `prefers-color-scheme`, and that query matches when printing too — so a reader on a dark OS would otherwise print pale grey text onto white paper. Print styles pin the light palette regardless of theme. Status colors (checklist states, conditional formats, calendar event tags, legend swatches) are preserved with `print-color-adjust: exact`. Paper has no depth, so card shadows are dropped and each card is told apart by a hairline outline instead; the report header prints in black text with a rule under it.
 
 **Interactive chrome is removed:** the tab strip, search boxes, Columns/Export buttons, pagination controls, filter chips, calendar navigation and view switcher, the "now" line, modal triggers, context menus, and in-report links. Contextual labels stay — the calendar keeps its date-range label, tables keep their grouping chip and record count.
 

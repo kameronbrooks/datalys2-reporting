@@ -31,7 +31,12 @@ export declare function saveVisualState(visualId: string, state: Record<string, 
 export declare function clearVisualState(visualId: string): void;
 /**
  * Removes ALL saved view state for this report.
- * @returns The number of entries removed.
+ *
+ * Legacy-format keys cannot be attributed to one report by prefix (a report
+ * named "Sales" would also match "Sales: EMEA"), so they are not deleted
+ * here: the report is marked instead, and its legacy keys are ignored from
+ * then on. Another report's legacy state is never touched.
+ * @returns The number of entries discarded (removed, or legacy entries now ignored).
  */
 export declare function clearReportState(): number;
 /**

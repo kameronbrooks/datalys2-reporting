@@ -1,6 +1,6 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AppContext } from "../context/AppContext";
-import type { ReportVisual, AggregateColumn, AggFn } from "../../lib/types";
+import type { ReportVisual, AggregateColumn, AggFn, Dataset } from "../../lib/types";
 import { isDate, printDate } from "../../lib/date-utility";
 import { multiSort, SortKey } from "../../lib/sort-utility";
 import { loadVisualState, saveVisualState, clearVisualState } from "../../lib/state-persistence";
@@ -10,6 +10,8 @@ import { formatValue, resolveColumnFormats, ColumnFormatsProp, ColumnFormat } fr
 import { ConditionalFormat, evaluateConditionalFormats } from "../../lib/conditional-format-utility";
 import { toRecords } from "../../lib/dataset-utility";
 import { ContextMenu, ContextMenuItem } from "../ContextMenu";
+import { Dialog } from "../Dialog";
+import { activateOnKey } from "../../lib/focus-utility";
 import { VisualContainer } from "./VisualContainer";
 import { datasetLoadState } from "./dataset-load-state";
 
@@ -106,6 +108,61 @@ interface MenuState {
     items: ContextMenuItem[];
 }
 
+/** Joins the truthy class names; undefined when none apply. */
+export const classNames = (...names: (string | false | null | undefined)[]): string | undefined =>
+    names.filter(Boolean).join(' ') || undefined;
+
+/** Dtypes that settle a column's alignment. Any other dtype is informational. */
+const NUMERIC_DTYPES = ['int', 'float', 'number'];
+const NON_NUMERIC_DTYPES = ['str', 'bool', 'date', 'datetime'];
+
+/**
+ * The columns whose cells line up on the right (`dl2-table-cell--numeric`).
+ * Display only: totals keep their own numeric test. Decided per column, in
+ * this order:
+ *   1. a `columnFormats` entry — number/currency/percent is numeric, date is not;
+ *   2. the dataset's declared dtype — int/float/number is numeric,
+ *      str/bool/date/datetime is not;
+ *   3. the values — numeric when the column has a value and every non-empty
+ *      one is a JS number (numeric-looking strings, dates and booleans are not).
+ * Scans every row, not the visible page, so paging and searching never
+ * change a column's alignment.
+ */
+export function numericColumnSet(
+    columns: string[],
+    dataset: Dataset | undefined,
+    records: Record<string, any>[],
+    formats: Record<string, ColumnFormat>
+): Set<string> {
+    const numeric = new Set<string>();
+    columns.forEach(col => {
+        const format = formats[col]?.format;
+        if (format === 'number' || format === 'currency' || format === 'percent') {
+            numeric.add(col);
+            return;
+        }
+        if (format === 'date') return;
+
+        const index = dataset?.columns ? dataset.columns.indexOf(col) : -1;
+        const dtype = index >= 0 ? dataset?.dtypes?.[index] : undefined;
+        if (dtype && NUMERIC_DTYPES.includes(dtype)) {
+            numeric.add(col);
+            return;
+        }
+        if (dtype && NON_NUMERIC_DTYPES.includes(dtype)) return;
+
+        let hasValue = false;
+        for (const row of records) {
+            const value = row?.[col];
+            if (value === null || value === undefined || value === '') continue;
+            if (typeof value !== 'number') return;
+            hasValue = true;
+        }
+        if (hasValue) numeric.add(col);
+    });
+    return numeric;
+}
+
 export const Table: React.FC<TableProps> = ({
     datasetId,
     columns,
@@ -174,6 +231,11 @@ export const Table: React.FC<TableProps> = ({
 
     const useStickyHeader = stickyHeader ?? (maxHeight !== undefined);
 
+    // Bumped by "Reset view" so the save effect can tell a reset apart from
+    // a user change.
+    const [resetCount, setResetCount] = useState(0);
+    const handledResetRef = useRef(0);
+
     // Save view state on change (skipping the initial render so untouched
     // tables leave no storage entries behind).
     const didMountRef = useRef(false);
@@ -182,13 +244,20 @@ export const Table: React.FC<TableProps> = ({
             didMountRef.current = true;
             return;
         }
+        // A reset just cleared the saved state — don't write the defaults
+        // straight back. Nothing is saved until the user changes something.
+        if (handledResetRef.current !== resetCount) {
+            handledResetRef.current = resetCount;
+            return;
+        }
         if (!persistenceEnabled) return;
         saveVisualState(id!, { sortKeys, hiddenCols, groupByCol } satisfies PersistedTableState);
-    }, [persistenceEnabled, id, sortKeys, hiddenCols, groupByCol]);
+    }, [persistenceEnabled, id, sortKeys, hiddenCols, groupByCol, resetCount]);
 
     /** Clears saved state and restores the config-defined defaults. */
     const resetViewState = () => {
         if (persistenceEnabled) clearVisualState(id!);
+        setResetCount(count => count + 1);
         setSortKeys((defaultSort || []).map(s => ({ key: s.column, direction: s.direction })));
         setHiddenCols(initialHiddenColumns || []);
         setGroupByCol(initialGroupBy || null);
@@ -232,6 +301,12 @@ export const Table: React.FC<TableProps> = ({
         [allColumns, hiddenCols]
     );
 
+    /** Right-aligned columns (alignment only — see numericColumnSet). */
+    const numericCols = useMemo(
+        () => numericColumnSet(allColumns, dataset, normalizedData, colFormats),
+        [allColumns, dataset, normalizedData, colFormats]
+    );
+
     /**
      * Applies filtering (search) and sorting to the normalized data.
      */
@@ -251,8 +326,14 @@ export const Table: React.FC<TableProps> = ({
             data = data.filter(row =>
                 displayColumns.some(col => {
                     const val = row[col];
+                    // Empty cells render blank, so they match nothing (not
+                    // the text "null"/"undefined").
+                    if (val === null || val === undefined) return false;
                     const stringVal = isDate(val) ? printDate(val, undefined, true) : String(val);
-                    return stringVal.toLowerCase().includes(lowerTerm);
+                    if (stringVal.toLowerCase().includes(lowerTerm)) return true;
+                    // Also match the formatted text shown on screen.
+                    const fmt = colFormats[col];
+                    return fmt ? formatValue(val, fmt).toLowerCase().includes(lowerTerm) : false;
                 })
             );
         }
@@ -263,7 +344,7 @@ export const Table: React.FC<TableProps> = ({
         }
 
         return data;
-    }, [normalizedData, searchTerm, sortKeys, displayColumns, dataset]);
+    }, [normalizedData, searchTerm, sortKeys, displayColumns, dataset, colFormats]);
 
     /**
      * Groups the processed data when grouping is active.
@@ -361,11 +442,23 @@ export const Table: React.FC<TableProps> = ({
     // Printing shows every row and expands every group — paper has no
     // "next page" button and no disclosure triangles.
     const printMode = !!ctx.printMode;
-    const effectivePageSize = printMode ? Number.MAX_SAFE_INTEGER : pageSize;
-    const effectivePage = printMode ? 1 : currentPage;
-    const totalPages = groupedData
-        ? Math.ceil(groupedData.length / effectivePageSize)
-        : Math.ceil(processedData.length / effectivePageSize);
+    // A pageSize that is not a positive number falls back to the default (10).
+    const requestedPageSize = Number(pageSize);
+    const rowsPerPage = Number.isFinite(requestedPageSize) && requestedPageSize >= 1
+        ? Math.floor(requestedPageSize)
+        : 10;
+    const effectivePageSize = printMode ? Number.MAX_SAFE_INTEGER : rowsPerPage;
+    const totalPages = Math.max(1, Math.ceil(
+        (groupedData ? groupedData.length : processedData.length) / effectivePageSize
+    ));
+    // Clamp to the pages that exist: a search, a hidden column, or a data
+    // refresh can shrink the result set underneath the current page.
+    const effectivePage = printMode ? 1 : Math.min(Math.max(currentPage, 1), totalPages);
+    useEffect(() => {
+        // Keep the stored page in step with the clamped one (not while
+        // printing, so the on-screen page survives the print).
+        if (!printMode && currentPage !== effectivePage) setCurrentPage(effectivePage);
+    }, [printMode, currentPage, effectivePage]);
     const paginatedData = processedData.slice((effectivePage - 1) * effectivePageSize, effectivePage * effectivePageSize);
     const paginatedGroups = groupedData
         ? groupedData.slice((effectivePage - 1) * effectivePageSize, effectivePage * effectivePageSize)
@@ -518,7 +611,7 @@ export const Table: React.FC<TableProps> = ({
 
     const loadState = datasetLoadState(ctx, datasetId);
     if (loadState || !dataset) {
-        return loadState ?? <div style={{ padding: 10, color: 'var(--dl2-error)' }}>Dataset '{datasetId}' not found.</div>;
+        return loadState ?? <div className="dl2-chart-empty dl2-dataset-error">Dataset '{datasetId}' not found.</div>;
     }
 
     const sortIndicator = (col: string) => {
@@ -526,12 +619,29 @@ export const Table: React.FC<TableProps> = ({
         if (index < 0) return null;
         const key = sortKeys[index];
         return (
-            <span style={{ marginLeft: 5 }}>
+            <span className="dl2-table-sort-indicator">
                 {key.direction === 'asc' ? '▲' : '▼'}
-                {sortKeys.length > 1 && <sup style={{ fontSize: '0.7em' }}>{index + 1}</sup>}
+                {sortKeys.length > 1 && <sup className="dl2-table-sort-order">{index + 1}</sup>}
             </span>
         );
     };
+
+    /** `aria-sort` of a header: the direction on the primary sort column, "none" on the others. */
+    const ariaSort = (col: string): 'ascending' | 'descending' | 'none' | undefined => {
+        if (!sortable) return undefined;
+        if (sortKeys[0]?.key !== col) return 'none';
+        return sortKeys[0].direction === 'asc' ? 'ascending' : 'descending';
+    };
+
+    /** Classes shared by a column's header, body and total cells. */
+    const columnClass = (col: string) => numericCols.has(col) ? 'dl2-table-cell--numeric' : undefined;
+
+    /** Header cell classes: alignment, sticky positioning, active sort. */
+    const headerClass = (col: string) => classNames(
+        columnClass(col),
+        useStickyHeader && 'dl2-table-th--sticky',
+        sortKeys.some(k => k.key === col) && 'dl2-table-th--sorted'
+    );
 
     const renderCell = (val: any) =>
         val === null || val === undefined ? '' : (isDate(val) ? printDate(val, undefined, true) : String(val));
@@ -552,19 +662,21 @@ export const Table: React.FC<TableProps> = ({
                 className={rowClasses || undefined}
                 style={cf?.row?.style as React.CSSProperties | undefined}
                 onDoubleClick={rowOpenEnabled ? () => openRowDetails(row) : undefined}
-                title={rowOpenEnabled ? 'Double-click to open details' : undefined}
+                tabIndex={rowOpenEnabled ? 0 : undefined}
+                onKeyDown={rowOpenEnabled ? activateOnKey(() => openRowDetails(row)) : undefined}
+                title={rowOpenEnabled ? 'Double-click or press Enter to open details' : undefined}
             >
                 {displayColumns.map((col, colIndex) => {
                     const cellCf = cf?.cells[col];
-                    const style: React.CSSProperties = {
-                        ...(indent && colIndex === 0 ? { paddingLeft: 24 } : undefined),
-                        ...(cellCf?.style as React.CSSProperties | undefined)
-                    };
                     return (
                         <td
                             key={col}
-                            className={cellCf?.className}
-                            style={Object.keys(style).length > 0 ? style : undefined}
+                            className={classNames(
+                                columnClass(col),
+                                indent && colIndex === 0 && 'dl2-table-cell--indent',
+                                cellCf?.className
+                            )}
+                            style={cellCf?.style as React.CSSProperties | undefined}
                             onContextMenu={(e) => openCellMenu(e, row, col)}
                         >
                             {cellText(row[col], col)}
@@ -572,15 +684,11 @@ export const Table: React.FC<TableProps> = ({
                     );
                 })}
                 {totalColCfg && (
-                    <td className="dl2-table-total-col">{formatTotal(rowTotal(row), totalColFormat)}</td>
+                    <td className="dl2-table-total-col dl2-table-cell--numeric">{formatTotal(rowTotal(row), totalColFormat)}</td>
                 )}
             </tr>
         );
     };
-
-    const thStyle: React.CSSProperties | undefined = useStickyHeader
-        ? { position: 'sticky', top: 0, zIndex: 1, backgroundColor: 'var(--dl2-bg-visual)' }
-        : undefined;
 
     return (
         <VisualContainer
@@ -598,6 +706,7 @@ export const Table: React.FC<TableProps> = ({
                     <input
                         type="text"
                         placeholder="Search..."
+                        aria-label="Search this table"
                         className="dl2-table-search"
                         value={searchTerm}
                         onChange={(e) => {
@@ -606,13 +715,14 @@ export const Table: React.FC<TableProps> = ({
                         }}
                     />
                 )}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto' }}>
+                <div className="dl2-table-controls-actions">
                     {groupByCol && (
                         <span className="dl2-table-group-chip">
                             Grouped by <b>{groupByCol}</b>
                             <button
                                 className="dl2-table-toolbar-btn"
                                 title="Remove grouping"
+                                aria-label="Remove grouping"
                                 onClick={() => setGrouping(null)}
                             >
                                 ✕
@@ -629,7 +739,7 @@ export const Table: React.FC<TableProps> = ({
                             Export
                         </button>
                     )}
-                    <div style={{ fontSize: '0.9em', color: 'var(--dl2-text-muted)', whiteSpace: 'nowrap' }}>
+                    <div className="dl2-table-count">
                         {groupedData
                             ? `${groupedData.length} groups · ${processedData.length} records`
                             : `Showing ${processedData.length} records`}
@@ -648,9 +758,14 @@ export const Table: React.FC<TableProps> = ({
                             {displayColumns.map(col => (
                                 <th
                                     key={col}
+                                    className={headerClass(col)}
+                                    // Reachable by Tab when it does something: Enter/Space sorts,
+                                    // Shift+F10 (or the Menu key) opens the header menu.
+                                    tabIndex={sortable || contextMenu ? 0 : undefined}
+                                    aria-sort={ariaSort(col)}
                                     onClick={(e) => handleSort(col, e.shiftKey)}
+                                    onKeyDown={sortable ? activateOnKey((e: React.KeyboardEvent) => handleSort(col, e.shiftKey)) : undefined}
                                     onContextMenu={(e) => openHeaderMenu(e, col)}
-                                    style={thStyle}
                                     title={sortable ? 'Click to sort · Shift+click for multi-sort · Right-click for options' : undefined}
                                 >
                                     {col}
@@ -658,7 +773,13 @@ export const Table: React.FC<TableProps> = ({
                                 </th>
                             ))}
                             {totalColCfg && (
-                                <th className="dl2-table-total-col" style={{ ...thStyle, cursor: 'default' }}>
+                                <th
+                                    className={classNames(
+                                        'dl2-table-total-col',
+                                        'dl2-table-cell--numeric',
+                                        useStickyHeader && 'dl2-table-th--sticky'
+                                    )}
+                                >
                                     {totalColLabel}
                                 </th>
                             )}
@@ -670,14 +791,17 @@ export const Table: React.FC<TableProps> = ({
                                 <React.Fragment key={group.keyString}>
                                     <tr
                                         className="dl2-table-group-row"
+                                        tabIndex={0}
+                                        aria-expanded={!isGroupCollapsed(group.keyString)}
                                         onClick={() => toggleGroup(group.keyString)}
+                                        onKeyDown={activateOnKey(() => toggleGroup(group.keyString))}
                                     >
                                         <td colSpan={renderColumnCount}>
                                             <span className="dl2-table-group-caret">
                                                 {isGroupCollapsed(group.keyString) ? '▸' : '▾'}
                                             </span>
-                                            <b>{groupByCol}:</b> {renderCell(group.key)}
-                                            <span style={{ color: 'var(--dl2-text-muted)', marginLeft: 8 }}>
+                                            <b>{groupByCol}:</b> {groupByCol ? cellText(group.key, groupByCol) : renderCell(group.key)}
+                                            <span className="dl2-table-group-count">
                                                 ({group.rows.length} {group.rows.length === 1 ? 'row' : 'rows'})
                                             </span>
                                             {group.aggregates && Object.entries(group.aggregates).map(([name, value]) => (
@@ -697,7 +821,7 @@ export const Table: React.FC<TableProps> = ({
                         )}
                         {((paginatedGroups && paginatedGroups.length === 0) || (!paginatedGroups && paginatedData.length === 0)) && (
                             <tr>
-                                <td colSpan={renderColumnCount} style={{ textAlign: 'center', padding: 20 }}>
+                                <td colSpan={renderColumnCount} className="dl2-table-empty">
                                     No data found
                                 </td>
                             </tr>
@@ -709,12 +833,13 @@ export const Table: React.FC<TableProps> = ({
                                 {displayColumns.map((col, colIndex) => {
                                     const value = totalRowValues?.[col];
                                     if (value !== undefined && value !== null) {
-                                        return <td key={col}>{formatTotal(value, colFormats[col])}</td>;
+                                        return <td key={col} className={columnClass(col)}>{formatTotal(value, colFormats[col])}</td>;
                                     }
+                                    // The label cell stays left-aligned even over a numeric column.
                                     return <td key={col}>{colIndex === 0 ? totalRowLabel : ''}</td>;
                                 })}
                                 {totalColCfg && (
-                                    <td className="dl2-table-total-col">
+                                    <td className="dl2-table-total-col dl2-table-cell--numeric">
                                         {formatTotal(processedData.reduce((acc, row) => acc + rowTotal(row), 0), totalColFormat)}
                                     </td>
                                 )}
@@ -726,21 +851,21 @@ export const Table: React.FC<TableProps> = ({
 
             {/* Pagination Controls */}
             {totalPages > 1 && (
-                <div className="dl2-table-pagination" style={{ marginTop: 10, justifyContent: 'center' }}>
+                <div className="dl2-table-pagination">
                     <button
-                        onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                        disabled={currentPage === 1}
+                        onClick={() => setCurrentPage(Math.max(1, effectivePage - 1))}
+                        disabled={effectivePage === 1}
                     >
                         Previous
                     </button>
 
-                    <span style={{ margin: '0 10px' }}>
-                        Page {currentPage} of {totalPages}{groupedData ? ' (by group)' : ''}
+                    <span className="dl2-table-page-status">
+                        Page {effectivePage} of {totalPages}{groupedData ? ' (by group)' : ''}
                     </span>
 
                     <button
-                        onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                        disabled={currentPage === totalPages}
+                        onClick={() => setCurrentPage(Math.min(totalPages, effectivePage + 1))}
+                        disabled={effectivePage === totalPages}
                     >
                         Next
                     </button>
@@ -757,26 +882,22 @@ export const Table: React.FC<TableProps> = ({
 
             {/* Built-in row detail modal (used when no rowModalId is configured) */}
             {detailRow && (
-                <div className="dl2-modal-overlay" onClick={() => setDetailRow(null)}>
-                    <div className="dl2-modal-content dl2-row-detail-modal" onClick={(e) => e.stopPropagation()}>
-                        <div className="dl2-modal-header">
-                            <h2>{rowModalTitle || 'Details'}</h2>
-                            <button className="dl2-modal-close-btn" onClick={() => setDetailRow(null)}>&times;</button>
-                        </div>
-                        <div className="dl2-modal-body">
-                            <table className="dl2-table dl2-row-detail-table">
-                                <tbody>
-                                    {(rowModalColumns && rowModalColumns.length > 0 ? rowModalColumns : displayColumns).map(col => (
-                                        <tr key={col}>
-                                            <th>{col}</th>
-                                            <td>{cellText(detailRow[col], col)}</td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-                </div>
+                <Dialog
+                    title={rowModalTitle || 'Details'}
+                    className="dl2-row-detail-modal"
+                    onClose={() => setDetailRow(null)}
+                >
+                    <table className="dl2-table dl2-row-detail-table">
+                        <tbody>
+                            {(rowModalColumns && rowModalColumns.length > 0 ? rowModalColumns : displayColumns).map(col => (
+                                <tr key={col}>
+                                    <th scope="row">{col}</th>
+                                    <td>{cellText(detailRow[col], col)}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </Dialog>
             )}
         </VisualContainer>
     );

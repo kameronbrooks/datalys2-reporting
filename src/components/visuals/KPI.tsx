@@ -1,4 +1,5 @@
 import React, { useContext, useMemo } from "react";
+import { DEFAULT_CARD_PADDING, resolveBorder, resolveShadow } from "./VisualContainer";
 import { AppContext } from "../context/AppContext";
 import type { ReportVisual, Dataset } from "../../lib/types";
 import { TrendIndicator } from "./TrendIndicator";
@@ -60,6 +61,7 @@ export const KPI: React.FC<KPIProps> = ({
     margin,
     border,
     shadow,
+    flex,
     width,
     height,
     format = 'number',
@@ -119,6 +121,8 @@ export const KPI: React.FC<KPIProps> = ({
         }
 
         const rawValue = getValue(row, valIdx);
+        // A missing cell is "no value", not zero (Number(null) and Number("") are 0).
+        if (rawValue === null || rawValue === undefined || (typeof rawValue === 'string' && rawValue.trim() === '')) return null;
         const value = isDate(rawValue) ? rawValue.getTime() : Number(rawValue);
         const isDateValue = isDate(rawValue);
         
@@ -128,7 +132,11 @@ export const KPI: React.FC<KPIProps> = ({
         let comparisonValue = undefined;
         if (comparisonRowIndex !== undefined ||  comparisonColumn !== undefined) {
             const rawComparison = getValue(comparisonRow, comparisonIdx);
-            comparisonValue = isDate(rawComparison) ? rawComparison.getTime() : (rawComparison !== undefined ? Number(rawComparison) : undefined);
+            const isMissing = rawComparison === null || rawComparison === undefined
+                || (typeof rawComparison === 'string' && rawComparison.trim() === '');
+            comparisonValue = isDate(rawComparison) ? rawComparison.getTime() : (isMissing ? undefined : Number(rawComparison));
+            // A non-numeric comparison cell is treated as absent rather than shown as NaN.
+            if (comparisonValue !== undefined && Number.isNaN(comparisonValue)) comparisonValue = undefined;
         }
         
         // Calculate percentage change if comparison value exists
@@ -148,18 +156,13 @@ export const KPI: React.FC<KPIProps> = ({
     // Render empty state if no data is available
     if (!data) {
         const emptyContainerStyle: React.CSSProperties = {
-            padding: padding ?? 15,
+            padding: padding ?? DEFAULT_CARD_PADDING,
             margin: margin ?? 0,
-            border: border ? "1px solid var(--dl2-border-main)" : undefined,
-            boxShadow: shadow ? "2px 2px 5px var(--dl2-shadow)" : undefined,
-            display: "flex",
-            flexDirection: "column",
-            justifyContent: "center",
-            alignItems: "center",
-            backgroundColor: "var(--dl2-bg-visual)",
+            border: resolveBorder(border),
+            boxShadow: resolveShadow(shadow),
             minWidth: width || 150,
             minHeight: height || 100,
-            flex: "1"
+            flex: flex ?? 1
         };
         
         return (
@@ -180,7 +183,7 @@ export const KPI: React.FC<KPIProps> = ({
         // Format value based on the specified format
         // Format dates
         if (isDateValue || format === 'date') {
-            return printDate(new Date(val));
+            return printDate(new Date(val), undefined, true);
         }
         // Format time in hours, minutes, and seconds
         if (format === 'hms') {
@@ -191,7 +194,7 @@ export const KPI: React.FC<KPIProps> = ({
         }
         // Format currency
         if (format === 'currency') {
-            return `${currencySymbol}${val.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+            return `${val < 0 ? '-' : ''}${currencySymbol}${Math.abs(val).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
         }
         // Format percentage
         if (format === 'percent') {
@@ -218,7 +221,8 @@ export const KPI: React.FC<KPIProps> = ({
     }
 
     // Build tooltip content with detailed breakdown
-    const tooltipContent = useMemo(() => {
+    // Plain computation, not a hook: it sits below the empty-state return.
+    const tooltipContent = (() => {
         const lines: string[] = [];
         
         lines.push(`Value: ${formattedValue}`);
@@ -244,30 +248,24 @@ export const KPI: React.FC<KPIProps> = ({
         }
         
         return lines.join('\n');
-    }, [value, comparisonValue, change, breachValue, warningValue, breachStatus, formattedValue, format, currencySymbol]);
+    })();
 
     // Determine border color based on breach status
-    let borderColor = border ? "var(--dl2-border-main)" : undefined;
-    let borderWidth = border ? "1px" : undefined;
-    
+    let borderStyle = resolveBorder(border);
+
+    // Warning/breach borders are thicker for visibility and replace the normal border.
     if (breachStatus && breachStatus !== 'ok') {
-        borderColor = getBreachColor(breachStatus);
-        borderWidth = "3px"; // Make warning/breach borders thicker for visibility
+        borderStyle = `2px solid ${getBreachColor(breachStatus)}`;
     }
 
     const containerStyle: React.CSSProperties = {
-        padding: padding ?? 15,
+        padding: padding ?? DEFAULT_CARD_PADDING,
         margin: margin ?? 0,
-        border: borderWidth && borderColor ? `${borderWidth} solid ${borderColor}` : undefined,
-        boxShadow: shadow ? "2px 2px 5px var(--dl2-shadow)" : undefined,
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "center",
-        alignItems: "center",
-        backgroundColor: "var(--dl2-bg-visual)",
+        border: borderStyle,
+        boxShadow: resolveShadow(shadow),
         minWidth: width || 150,
         minHeight: height || 100,
-        flex: "1"
+        flex: flex ?? 1
     };
 
     return (

@@ -4,7 +4,8 @@ export interface TooltipProps {
     children: React.ReactNode;
 }
 /**
- * A standard tooltip that wraps an element and shows content on hover.
+ * A standard tooltip that wraps an element and shows content on hover,
+ * following the pointer. Line breaks in string content are kept.
  */
 export declare const Tooltip: React.FC<TooltipProps>;
 export interface FloatingTooltipProps {

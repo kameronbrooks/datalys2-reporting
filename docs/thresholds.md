@@ -6,8 +6,8 @@ Thresholds are supported by three visuals:
 
 | Visual | What gets colored |
 |--------|-------------------|
-| [Line chart](visuals/line-chart.md) (`type: "line"`) | The line (as a gradient that blends at each crossing) and/or the point markers. |
-| [Area chart](visuals/area-chart.md) (`type: "area"`) | The area fill **and** line stroke (gradient), and/or the point markers. |
+| [Line chart](visuals/line-chart.md) (`type: "line"`) | The line (pass color where it passes, fail color where it fails, with a fade at each crossing) and/or the point markers. |
+| [Area chart](visuals/area-chart.md) (`type: "area"`) | The area fill **and** line stroke (same coloring as the line chart), and/or the point markers. |
 | [Clustered bar chart](visuals/bar-charts.md) (`type: "clusteredBar"`) | Every bar, solid pass/fail color by its own value. |
 
 Stacked bars, pies, and the other visuals do not support thresholds.
@@ -65,7 +65,7 @@ Only `value` is required; everything else has sensible defaults (green/red, `mod
 | `mode` | `string` | `"above"` | Pass condition: `"above"`, `"below"`, or `"equals"`. See below. |
 | `showLine` | `boolean` | `true` | Draw a horizontal reference line at `value` across the plot. |
 | `lineStyle` | `string` | `"dashed"` | Reference line style: `"solid"`, `"dashed"`, or `"dotted"`. |
-| `blendWidth` | `number` | `5` | Line/area charts only. Width of the gradient blend zone at each threshold crossing, as a percentage of the chart width. Clamped to 0–50. `0` = hard color change exactly at the crossing. |
+| `blendWidth` | `number` | `5` | Line/area charts only. Width of the fade at each threshold crossing, as a percentage of the plot width on **each side** of the crossing. Clamped to 0–50. `0` = hard color change exactly at the crossing. |
 | `applyTo` | `string` | `"both"` | Line/area charts only. Which elements get threshold colors: `"both"`, `"markers"`, or `"lines"`. Ignored by `clusteredBar`. |
 
 ### `mode` semantics
@@ -78,31 +78,35 @@ The comparisons at the boundary are **inclusive** for `above` and `below`:
 | `"below"` | `value <= threshold` | `value > threshold` |
 | `"equals"` | `value === threshold` (exact) | anything else |
 
-So with `{"value": 80, "mode": "above"}`, a data point of exactly 80 is colored with `passColor`. `"equals"` uses strict equality — floating-point results that are only approximately equal will fail.
+So with `{"value": 80, "mode": "above"}`, a data point of exactly 80 is colored with `passColor`. `"equals"` uses strict equality — floating-point results that are only approximately equal will fail. On line and area charts, `"equals"` colors the line with `passColor` only along stretches that sit exactly on the value; everywhere else it is `failColor`, so this mode is mostly useful with `applyTo: "markers"`.
 
 ### `applyTo` options (line and area charts)
 
 | Value | Effect |
 |-------|--------|
-| `"both"` | Lines/areas get the pass/fail gradient and markers get per-point pass/fail colors. |
+| `"both"` | Lines/areas get pass/fail colors and markers get per-point pass/fail colors. |
 | `"markers"` | Only markers are recolored; lines/areas keep their series color from `colors`. Best for multi-series charts where you still need to tell the series apart. |
-| `"lines"` | Only lines/areas get the gradient; markers keep their series color. |
+| `"lines"` | Only lines/areas get pass/fail colors; markers keep their series color. |
 
-On a **clustered bar chart** `applyTo` has no effect: as soon as `threshold` is present, every bar is colored by its own pass/fail result and the configured series `colors` are only used in the legend.
+On a **clustered bar chart** `applyTo` has no effect: as soon as `threshold` is present, every bar is colored by its own pass/fail result, the configured series `colors` are not used, and the legend swatch for each series shows the pass and the fail color.
 
-### Gradient blending (`blendWidth`, line and area charts)
+### Color transitions (`blendWidth`, line and area charts)
 
-Where a series crosses the threshold between two points, the crossing X position is found by linear interpolation and the stroke (and area fill) transitions from one color to the other through a gradient:
+The series is colored along the x-axis by whether it passes at that position. The color changes where the drawn line meets the threshold — on the curve itself when `smooth` is on — and `blendWidth` sets how gradual that change is:
 
 - `blendWidth: 0` — hard edge: the color flips exactly at the crossing point.
-- `blendWidth: 5` (default) — subtle fade over 5% of the chart width on either side of the crossing.
+- `blendWidth: 5` (default) — subtle fade over 5% of the plot width on either side of the crossing.
 - `blendWidth: 10`–`15` — a wide, clearly visible fade.
 
-The blend zone is measured in percent of the **chart width**, not in data units, so the same setting looks wider on charts with few points. Clustered bar charts ignore `blendWidth` (bars are solid-colored).
+The fade is measured in percent of the **plot width**, not in data units, so the same setting looks wider on charts with few points. Where two crossings are closer together than the fade, each fade is shortened to half the gap between them, so fades never overlap and the series always reaches the full pass or fail color between crossings. Clustered bar charts ignore `blendWidth` (bars are solid-colored).
+
+Missing values (`null` or blank cells) leave a gap in the line and fill; coloring restarts on the other side of the gap.
+
+When a threshold colors the lines, the legend swatch for the series shows both the pass and the fail color.
 
 ### The reference line
 
-When `showLine` is `true` (default), a horizontal line is drawn at `value` in a muted gray (it does not use `passColor`/`failColor`), styled by `lineStyle`. If `value` lies outside the Y-axis range, the line is drawn outside the plot — set `minY`/`maxY` on the visual so the threshold is inside the visible domain.
+When `showLine` is `true` (default), a horizontal line is drawn at `value` in a muted gray (it does not use `passColor`/`failColor`), styled by `lineStyle`. The automatic Y-axis range is extended to include `value`, so the line is always inside the plot. If you set `minY`/`maxY` so that `value` falls outside them, the line is not drawn.
 
 ## Examples
 
@@ -232,11 +236,11 @@ Two copies of the same chart, side by side: a hard edge versus a wide fade.
 - **Boundary values pass.** Both `above` and `below` are inclusive (`>=` / `<=`). If you need "strictly above 100", use a threshold like `100.0001` or restate the goal.
 - **One threshold per visual, applied to every series.** All `yColumns` are tested against the same `value`; there is no per-series threshold.
 - **`equals` is exact.** It compares with strict equality, so computed or floating-point values rarely match; it is mainly useful for integer status codes.
-- **Bars ignore `applyTo` and `blendWidth`.** On `clusteredBar`, setting a threshold always recolors all bars; the legend keeps the original series colors, which can look inconsistent — consider `showLegend: false` for single-series threshold bars.
+- **Bars ignore `applyTo` and `blendWidth`.** On `clusteredBar`, setting a threshold always recolors all bars, and the legend swatch for each series shows the pass and the fail color.
+- **Markers-only coloring needs visible markers.** A chart with more than 40 X positions (rows) normally hides its markers until hovered, but keeps them when `applyTo` is `"markers"`, because they are then the only place the pass/fail colors appear. An area chart with `showMarkers: false` still hides them: with `applyTo: "markers"` it shows the colors only on the hovered position, so use `"both"` or `"lines"` there.
 - **The reference line is always gray**, independent of `passColor`/`failColor`, at 70% opacity.
-- **Keep the threshold inside the Y domain.** The line/area default Y range is `[0, data max]`; if `value` is above every data point the reference line sits at/above the top edge. Set `maxY` a bit above the threshold.
-- **Crossings are interpolated linearly** even when `smooth: true`, so on strongly curved smooth lines the color change can sit slightly off the visual crossing point. Smaller `blendWidth` values make this more noticeable.
-- **Blend zones can overlap** when data crosses the threshold repeatedly within a short span; use a smaller `blendWidth` (or `0`) for noisy data.
+- **The Y-axis makes room for the threshold.** With a visible reference line, the automatic range grows to include `value` even when every data point is below (or above) it. Explicit `minY`/`maxY` are always used exactly as given.
+- **Noisy data and wide fades.** Fades shrink to fit between neighbouring crossings, so a series that crosses the threshold at every point looks like a series of short fades. Use `blendWidth: 0` if you want crisp bands there.
 
 ## Related
 

@@ -1,15 +1,19 @@
-import React, { useMemo, useRef, useState, useEffect, useContext } from "react";
+import React, { useContext, useMemo, useRef, useState } from "react";
+import { scaleLinear, scaleOrdinal } from "d3";
 import { AppContext } from "../context/AppContext";
-import { scaleLinear, scaleOrdinal, max, min, schemeTableau10, axisBottom, axisLeft, select } from "d3";
 import type { ReportVisual, ReportVisualElement, Dataset, ColorProperty } from "../../lib/types";
+import { seriesColors } from "../../lib/color-utility";
+import { categoryLabeller, getCell, resolveColumn, toNumber } from "../../lib/series-utility";
+import { tickFormatter, valueDomain } from "../../lib/scale-utility";
 import { VisualLegend, VisualLegendItem } from "./VisualLegend";
-import { findColumnIndex } from "../../lib/dataset-utility";
 import { ReportVisualElementsLayer } from "./elements/ReportVisualElementsLayer";
-import { resolveColors } from "../../lib/color-utility";
-import { isDate, printDate } from "../../lib/date-utility";
-import { FloatingTooltip } from "./Tooltip";
 import { datasetLoadState } from "./dataset-load-state";
 import { useChartExport, ChartExportProps } from "./useChartExport";
+import { ChartFrame, useChartWidth } from "./chart/ChartFrame";
+import { BottomAxis, HorizontalGrid, LeftAxis, VerticalGrid } from "./chart/Axes";
+import { leftMarginFor, measureText, resolveMargin, valueTicks, type AxisTick } from "./chart/axis-layout";
+import { ChartTooltip } from "./chart/ChartTooltip";
+import { chartTheme } from "./chart/chart-theme";
 
 export interface ScatterPlotProps extends ReportVisual, ChartExportProps {
     otherElements?: ReportVisualElement[];
@@ -34,8 +38,206 @@ export interface ScatterPlotProps extends ReportVisual, ChartExportProps {
     showCorrelation?: boolean;
 }
 
-const defaultMargin = { top: 20, right: 20, bottom: 50, left: 50 };
+interface ScatterPoint {
+    /** Row index in the dataset; unique per point. */
+    index: number;
+    x: number;
+    y: number;
+    category: string;
+}
 
+interface ScatterData {
+    points: ScatterPoint[];
+    /** Distinct categories in first-seen order. */
+    categories: string[];
+    /** True when `categoryColumn` names a real column. */
+    hasCategory: boolean;
+    xName: string;
+    yName: string;
+}
+
+interface Regression {
+    slope: number;
+    intercept: number;
+}
+
+/** Category given to every point when there is no category column. */
+const DEFAULT_CATEGORY = "Default";
+/** Legend and tooltip text for a missing category value. */
+const BLANK_CATEGORY = "(blank)";
+/**
+ * Documented default of `pointSize`. The ring is drawn half inside the point,
+ * so the visible dot is 4px: the same as chartTheme.markerRadius.
+ */
+const DEFAULT_POINT_SIZE = 5;
+/** How much a point grows while hovered (documented). */
+const HOVER_GROWTH = 3;
+/** Most ticks the x-axis starts with before it is thinned to fit the width. */
+const MAX_X_TICKS = 10;
+/** Clear space kept between two neighbouring x tick labels. */
+const TICK_LABEL_GAP = 8;
+/** Width of the surface-colored ring that separates overlapping points. */
+const POINT_RING_WIDTH = 2;
+/** The built-in trendline is documented as red: the theme's red, so it follows light/dark. */
+const TRENDLINE_COLOR = "var(--dl2-error, red)";
+
+const NO_DATA: ScatterData = { points: [], categories: [], hasCategory: false, xName: "X", yName: "Y" };
+
+/**
+ * Reads the dataset into points. Rows with a missing, blank or non-numeric
+ * x or y are skipped.
+ */
+function readPoints(
+    dataset: Dataset | undefined,
+    xColumn: string | number,
+    yColumn: string | number,
+    categoryColumn: string | number | undefined
+): ScatterData {
+    if (!dataset || !Array.isArray(dataset.data)) return NO_DATA;
+
+    const xIndex = resolveColumn(dataset, xColumn, "xColumn");
+    const yIndex = resolveColumn(dataset, yColumn, "yColumn");
+    const categoryIndex = categoryColumn !== undefined && categoryColumn !== null
+        ? resolveColumn(dataset, categoryColumn, "categoryColumn")
+        : undefined;
+    if (xIndex === undefined || yIndex === undefined) return NO_DATA;
+
+    const hasCategory = categoryIndex !== undefined;
+    // Categories group points, so dates are labelled by day (UTC): every
+    // point on the same day belongs to the same category.
+    const labelOf = categoryLabeller([]);
+
+    const points: ScatterPoint[] = [];
+    const categories: string[] = [];
+    const seen = new Set<string>();
+    dataset.data.forEach((row, index) => {
+        const x = toNumber(getCell(dataset, row, xIndex));
+        const y = toNumber(getCell(dataset, row, yIndex));
+        if (x === null || y === null) return;
+
+        const category = hasCategory
+            ? (labelOf(getCell(dataset, row, categoryIndex)) || BLANK_CATEGORY)
+            : DEFAULT_CATEGORY;
+        if (!seen.has(category)) {
+            seen.add(category);
+            categories.push(category);
+        }
+        points.push({ index, x, y, category });
+    });
+
+    return {
+        points,
+        categories,
+        hasCategory,
+        xName: dataset.columns?.[xIndex] ?? "X",
+        yName: dataset.columns?.[yIndex] ?? "Y"
+    };
+}
+
+/**
+ * Least-squares line and Pearson correlation over all points.
+ *
+ * `regression` is null when no line can be fitted: fewer than two points, or
+ * every point has the same x. r is 0 when either axis has no spread.
+ */
+function computeStats(points: ScatterPoint[]): { regression: Regression | null; r: number; rSquared: number } {
+    const n = points.length;
+    if (n < 2) return { regression: null, r: 0, rSquared: 0 };
+
+    let meanX = 0;
+    let meanY = 0;
+    for (const point of points) {
+        meanX += point.x / n;
+        meanY += point.y / n;
+    }
+
+    // Sums of squares about the means: stable for large values such as timestamps.
+    let sxx = 0;
+    let syy = 0;
+    let sxy = 0;
+    for (const point of points) {
+        const dx = point.x - meanX;
+        const dy = point.y - meanY;
+        sxx += dx * dx;
+        syy += dy * dy;
+        sxy += dx * dy;
+    }
+
+    const distinctX = points.some(point => point.x !== points[0].x);
+    const distinctY = points.some(point => point.y !== points[0].y);
+
+    let regression: Regression | null = null;
+    if (distinctX && sxx > 0) {
+        const slope = sxy / sxx;
+        const intercept = meanY - slope * meanX;
+        if (Number.isFinite(slope) && Number.isFinite(intercept)) regression = { slope, intercept };
+    }
+
+    const denominator = Math.sqrt(sxx * syy);
+    const rawR = distinctX && distinctY && denominator > 0 ? sxy / denominator : 0;
+    const r = Number.isFinite(rawR) ? Math.max(-1, Math.min(1, rawR)) : 0;
+    return { regression, r, rSquared: r * r };
+}
+
+/**
+ * The part of the regression line that lies inside the plot: the line is cut
+ * where it crosses the top or bottom of the y domain. Null when none of it
+ * is inside.
+ */
+function clipRegression(
+    regression: Regression,
+    [xLo, xHi]: [number, number],
+    [yLo, yHi]: [number, number]
+): { x1: number; y1: number; x2: number; y2: number } | null {
+    const { slope, intercept } = regression;
+    let from = Math.min(xLo, xHi);
+    let to = Math.max(xLo, xHi);
+    const bottom = Math.min(yLo, yHi);
+    const top = Math.max(yLo, yHi);
+
+    if (slope === 0) {
+        if (intercept < bottom || intercept > top) return null;
+    } else {
+        const a = (bottom - intercept) / slope;
+        const b = (top - intercept) / slope;
+        from = Math.max(from, Math.min(a, b));
+        to = Math.min(to, Math.max(a, b));
+    }
+    if (!(from < to)) return null;
+
+    const clampY = (y: number) => Math.min(top, Math.max(bottom, y));
+    return { x1: from, y1: clampY(slope * from + intercept), x2: to, y2: clampY(slope * to + intercept) };
+}
+
+/** Prints a value in full, without floating-point noise. */
+const formatNumber = (value: number): string =>
+    Number.isInteger(value) ? value.toLocaleString() : value.toLocaleString(undefined, { maximumSignificantDigits: 10 });
+
+/**
+ * Ticks for a value axis along the bottom: starts from `maxCount` and lowers
+ * the tick count until the labels fit side by side.
+ */
+function fitBottomTicks(build: (count: number) => AxisTick[], maxCount: number = MAX_X_TICKS): AxisTick[] {
+    let ticks: AxisTick[] = [];
+    for (let count = maxCount; count >= 1; count--) {
+        ticks = build(count);
+        if (ticks.length < 2) return ticks;
+        let widest = 0;
+        let spacing = Infinity;
+        ticks.forEach((tick, i) => {
+            widest = Math.max(widest, measureText(tick.label));
+            if (i > 0) spacing = Math.min(spacing, Math.abs(tick.position - ticks[i - 1].position));
+        });
+        if (widest + TICK_LABEL_GAP <= spacing) return ticks;
+    }
+    return ticks;
+}
+
+/**
+ * Scatter Plot Component
+ * One point per row on two numeric axes, optionally colored by category,
+ * with an optional regression trendline and correlation statistics.
+ */
 export const ScatterPlot: React.FC<ScatterPlotProps> = ({
     enableExport = true,
     exportFileName,
@@ -64,371 +266,207 @@ export const ScatterPlot: React.FC<ScatterPlotProps> = ({
     colors,
     showLegend = true,
     legendTitle,
-    pointSize = 5,
+    pointSize = DEFAULT_POINT_SIZE,
     showTrendline = false,
     showCorrelation = false
 }) => {
     const containerRef = useRef<HTMLDivElement>(null);
-    const [chartWidth, setChartWidth] = useState(width);
-    const [hoveredData, setHoveredData] = useState<{ x: number, y: number, category: string } | null>(null);
-
-    // Handle responsive resizing of the chart container
-    useEffect(() => {
-        if (!containerRef.current) return;
-
-        const resizeObserver = new ResizeObserver((entries) => {
-            if (!entries || entries.length === 0) return;
-            const { width } = entries[0].contentRect;
-            setChartWidth(width);
-        });
-
-        resizeObserver.observe(containerRef.current);
-
-        return () => resizeObserver.disconnect();
-    }, []);
+    const chartWidth = useChartWidth(containerRef, width);
+    const [hover, setHover] = useState<{ index: number; x: number; y: number } | null>(null);
 
     const ctx = useContext(AppContext) || { datasets: {} };
-    const { onContextMenu: onChartContextMenu, exportMenu } = useChartExport({
+    const { onContextMenu, exportMenu } = useChartExport({
         containerRef,
-        filename: exportFileName || title || datasetId || 'scatter',
+        filename: exportFileName || title || datasetId || "scatter",
         enableExport,
         contextMenu
     });
     const dataset = ctx.datasets[datasetId];
 
-    // Resolve margins with defaults
-    const resolvedMargin = useMemo(() => ({
-        top: chartMargin?.top ?? defaultMargin.top,
-        right: chartMargin?.right ?? defaultMargin.right,
-        bottom: chartMargin?.bottom ?? defaultMargin.bottom,
-        left: chartMargin?.left ?? defaultMargin.left
-    }), [chartMargin]);
+    const { points, categories, hasCategory, xName, yName } = useMemo(
+        () => readPoints(dataset, xColumn, yColumn, categoryColumn),
+        [dataset, xColumn, yColumn, categoryColumn]
+    );
 
-    /**
-     * Process raw dataset into structured scatter plot data.
-     * Extracts X, Y, and optional Category values.
-     */
-    const processedData = useMemo(() => {
-        if (!dataset) return { data: [], categories: [] };
+    // Regression and correlation over all plotted points, whatever their category.
+    const stats = useMemo(() => computeStats(points), [points]);
 
-        const xIdx = findColumnIndex(xColumn, dataset);
-        const yIdx = findColumnIndex(yColumn, dataset);
-        const catIdx = categoryColumn !== undefined ? findColumnIndex(categoryColumn, dataset) : undefined;
+    // Explicit bounds are used exactly; automatic ends are rounded outward to a clean tick.
+    const xDomain = useMemo(
+        () => valueDomain(points.map(point => point.x), { min: minX, max: maxX, includeZero: false }),
+        [points, minX, maxX]
+    );
+    const yDomain = useMemo(
+        () => valueDomain(points.map(point => point.y), { min: minY, max: maxY, includeZero: false }),
+        [points, minY, maxY]
+    );
 
-        if (xIdx === undefined || yIdx === undefined) return { data: [], categories: [] };
+    const baseMargin = useMemo(() => resolveMargin(chartMargin), [chartMargin]);
+    const innerHeight = Math.max(0, height - baseMargin.top - baseMargin.bottom);
 
-        const data = dataset.data.map(row => {
-            const xRaw = Array.isArray(row) ? row[xIdx] : row[dataset.columns[xIdx]];
-            const yRaw = Array.isArray(row) ? row[yIdx] : row[dataset.columns[yIdx]];
-            const xVal = Number(xRaw);
-            const yVal = Number(yRaw);
-            
-            const catRaw = catIdx !== undefined 
-                ? (Array.isArray(row) ? row[catIdx] : row[dataset.columns[catIdx]])
-                : 'Default';
-            
-            const category = isDate(catRaw) ? printDate(catRaw) : String(catRaw);
-            
-            return { x: xVal, y: yVal, category };
-        }).filter(d => !isNaN(d.x) && !isNaN(d.y));
+    const yScale = useMemo(() => scaleLinear().domain(yDomain).range([innerHeight, 0]), [yDomain, innerHeight]);
+    const yTicks = useMemo(() => valueTicks(yScale, tickFormatter(yDomain)), [yScale, yDomain]);
+    const plotMargin = useMemo(
+        () => resolveMargin(chartMargin, leftMarginFor(yTicks, !!yAxisLabel)),
+        [chartMargin, yTicks, yAxisLabel]
+    );
+    const innerWidth = Math.max(0, chartWidth - plotMargin.left - plotMargin.right);
 
-        const categories = Array.from(new Set(data.map(d => d.category)));
-        return { data, categories };
-    }, [dataset, xColumn, yColumn, categoryColumn]);
+    const xScale = useMemo(() => scaleLinear().domain(xDomain).range([0, innerWidth]), [xDomain, innerWidth]);
+    const xTicks = useMemo(
+        () => fitBottomTicks(count => valueTicks(xScale, tickFormatter(xDomain, count), count)),
+        [xScale, xDomain]
+    );
 
-    /**
-     * Calculate statistical metrics for the dataset.
-     * Includes slope, intercept, and correlation coefficients.
-     */
-    const stats = useMemo(() => {
-        if (!processedData.data.length) return { slope: 0, intercept: 0, r: 0, rSquared: 0 };
+    const resolvedColors = useMemo(() => seriesColors(colors), [colors]);
+    const colorScale = useMemo(() => scaleOrdinal<string, string>()
+        .domain(categories)
+        .range(resolvedColors), [categories, resolvedColors]);
 
-        const n = processedData.data.length;
-        let sumX = 0, sumY = 0, sumXY = 0, sumX2 = 0, sumY2 = 0;
+    // The trendline spans the x domain and is cut where it leaves the plot.
+    const trendline = useMemo(
+        () => (showTrendline && stats.regression ? clipRegression(stats.regression, xDomain, yDomain) : null),
+        [showTrendline, stats, xDomain, yDomain]
+    );
 
-        processedData.data.forEach(d => {
-            sumX += d.x;
-            sumY += d.y;
-            sumXY += d.x * d.y;
-            sumX2 += d.x * d.x;
-            sumY2 += d.y * d.y;
-        });
+    const legendItems: VisualLegendItem[] = useMemo(
+        () => (hasCategory ? categories.map(category => ({ key: category, label: category, fill: colorScale(category) })) : []),
+        [hasCategory, categories, colorScale]
+    );
 
-        // Linear regression formula
-        const slope = (n * sumXY - sumX * sumY) / (n * sumX2 - sumX * sumX);
-        const intercept = (sumY - slope * sumX) / n;
+    // Points outside explicit axis bounds are not drawn over the margins.
+    const visiblePoints = useMemo(() => points.filter(point =>
+        point.x >= xDomain[0] && point.x <= xDomain[1] && point.y >= yDomain[0] && point.y <= yDomain[1]
+    ), [points, xDomain, yDomain]);
 
-        // Pearson correlation coefficient
-        const numerator = n * sumXY - sumX * sumY;
-        const denominator = Math.sqrt((n * sumX2 - sumX * sumX) * (n * sumY2 - sumY * sumY));
-        const r = denominator === 0 ? 0 : numerator / denominator;
-
-        return { slope, intercept, r, rSquared: r * r };
-    }, [processedData.data]);
-
-    const innerWidth = chartWidth - resolvedMargin.left - resolvedMargin.right;
-    const innerHeight = height - resolvedMargin.top - resolvedMargin.bottom;
-
-    // X-axis scale (Linear)
-    const xScale = useMemo(() => {
-        const xValues = processedData.data.map(d => d.x);
-        const xMin = minX ?? min(xValues) ?? 0;
-        const xMax = maxX ?? max(xValues) ?? 100;
-        // Add 5% padding to the domain for better visual spacing
-        const xPadding = (xMax - xMin) * 0.05;
-        return scaleLinear()
-            .domain([xMin - xPadding, xMax + xPadding])
-            .range([0, innerWidth]);
-    }, [processedData.data, minX, maxX, innerWidth]);
-
-    // Y-axis scale (Linear)
-    const yScale = useMemo(() => {
-        const yValues = processedData.data.map(d => d.y);
-        const yMin = minY ?? min(yValues) ?? 0;
-        const yMax = maxY ?? max(yValues) ?? 100;
-        // Add 5% padding to the domain for better visual spacing
-        const yPadding = (yMax - yMin) * 0.05;
-        return scaleLinear()
-            .domain([yMin - yPadding, yMax + yPadding])
-            .range([innerHeight, 0]);
-    }, [processedData.data, minY, maxY, innerHeight]);
-
-    const resolvedColors = useMemo(() => resolveColors(colors), [colors]);
-
-    // Map categories to colors
-    const colorScale = useMemo(() => {
-        return scaleOrdinal(resolvedColors.length > 0 ? resolvedColors : schemeTableau10)
-            .domain(processedData.categories);
-    }, [processedData.categories, resolvedColors]);
-
-    // Generate start and end points for the trendline based on regression stats
-    const trendlinePoints = useMemo(() => {
-        if (!showTrendline || processedData.data.length < 2) return null;
-        const xDomain = xScale.domain();
-        const x1 = xDomain[0];
-        const x2 = xDomain[1];
-        const y1 = stats.slope * x1 + stats.intercept;
-        const y2 = stats.slope * x2 + stats.intercept;
-        return { x1, y1, x2, y2 };
-    }, [showTrendline, stats, xScale]);
-
-    const loadState = datasetLoadState(ctx, datasetId);
-    if (loadState) {
-        return (
-            <div
-                className="dl2-scatter-plot dl2-visual-container"
-                ref={containerRef}
-                style={{ padding: padding ?? 10, margin: margin ?? 0, flex: flex ?? 1 }}
-            >
-                {title && <h3 className="dl2-chart-title" style={{ textAlign: 'center' }}>{title}</h3>}
-                {loadState}
-            </div>
-        );
-    }
+    const hasData = points.length > 0;
+    const requestedSize = Number(pointSize);
+    const radius = Number.isFinite(requestedSize) && requestedSize >= 0 ? requestedSize : DEFAULT_POINT_SIZE;
+    const hoveredPoint = hover ? visiblePoints.find(point => point.index === hover.index) : undefined;
 
     return (
-        <div
-            ref={containerRef} onContextMenu={onChartContextMenu}
-            className="dl2-scatter-plot dl2-visual-container"
-            style={{
-                padding: padding ?? 10,
-                margin: margin ?? 0,
-                border: border ? '1px solid var(--dl2-border-main)' : undefined,
-                boxShadow: shadow ? '2px 2px 5px var(--dl2-shadow)' : undefined,
-                flex: flex ?? 1,
-                display: 'flex',
-                flexDirection: 'column',
-                overflow: 'hidden'
-            }}
+        <ChartFrame
+            className="dl2-scatter-plot"
+            title={title}
+            description={description}
+            containerRef={containerRef}
+            onContextMenu={onContextMenu}
+            padding={padding}
+            margin={margin}
+            border={border}
+            shadow={shadow}
+            flex={flex}
+            emptyState={hasData ? undefined : (datasetLoadState(ctx, datasetId) ?? <div className="dl2-chart-empty">No data available.</div>)}
+            legend={showLegend && legendItems.length > 0 ? <VisualLegend title={legendTitle} items={legendItems} /> : null}
+            footer={exportMenu}
         >
-            {title && <h3 className="dl2-chart-title" style={{ textAlign: 'center' }}>{title}</h3>}
-            {description && <p className="dl2-chart-description" style={{ textAlign: 'center' }}>{description}</p>}
-            
-            <div style={{ position: 'relative', width: '100%', height: height }}>
-                <svg className="dl2-chart-svg" width="100%" height={height} viewBox={`0 0 ${chartWidth} ${height}`} style={{ display: "block", maxWidth: "100%" }}>
-                    <g transform={`translate(${resolvedMargin.left},${resolvedMargin.top})`}>
-                        {/* Background Grid lines */}
-                        <g className="grid-lines">
-                            {yScale.ticks(5).map(tick => (
-                                <line
-                                    key={tick}
-                                    x1={0}
-                                    x2={innerWidth}
-                                    y1={yScale(tick)}
-                                    y2={yScale(tick)}
-                                    stroke="var(--dl2-border-table)"
-                                    strokeDasharray="3,3"
-                                />
-                            ))}
-                            {xScale.ticks(5).map(tick => (
-                                <line
-                                    key={tick}
-                                    x1={xScale(tick)}
-                                    x2={xScale(tick)}
-                                    y1={0}
-                                    y2={innerHeight}
-                                    stroke="var(--dl2-border-table)"
-                                    strokeDasharray="3,3"
-                                />
-                            ))}
-                        </g>
+            <svg
+                className="dl2-chart-svg"
+                width="100%"
+                height={height}
+                viewBox={`0 0 ${chartWidth} ${height}`}
+                role="img"
+                aria-label={title ?? "Scatter Plot"}
+                style={{ display: "block", maxWidth: "100%" }}
+            >
+                <g transform={`translate(${plotMargin.left}, ${plotMargin.top})`}>
+                    <HorizontalGrid positions={yTicks.map(tick => tick.position)} width={innerWidth} />
+                    <VerticalGrid positions={xTicks.map(tick => tick.position)} height={innerHeight} />
 
-                        {/* X-Axis Rendering */}
-                        <g transform={`translate(0,${innerHeight})`}>
-                            <line x1={0} x2={innerWidth} y1={0} y2={0} stroke="var(--dl2-text-main)" />
-                            {xScale.ticks(10).map(tick => (
-                                <g key={tick} transform={`translate(${xScale(tick)},0)`}>
-                                    <line y2={6} stroke="var(--dl2-text-main)" />
-                                    <text y={20} textAnchor="middle" fontSize="10" fill="var(--dl2-text-main)">{tick}</text>
-                                </g>
-                            ))}
-                            {xAxisLabel && (
-                                <text
-                                    x={innerWidth / 2}
-                                    y={40}
-                                    textAnchor="middle"
-                                    fontSize="12"
-                                    fontWeight="bold"
-                                    fill="var(--dl2-text-main)"
-                                >
-                                    {xAxisLabel}
-                                </text>
-                            )}
-                        </g>
+                    <BottomAxis y={innerHeight} width={innerWidth} ticks={xTicks} label={xAxisLabel} />
+                    <LeftAxis height={innerHeight} ticks={yTicks} label={yAxisLabel} marginLeft={plotMargin.left} />
 
-                        {/* Y-Axis Rendering */}
-                        <g>
-                            <line y1={0} y2={innerHeight} stroke="var(--dl2-text-main)" />
-                            {yScale.ticks(5).map(tick => (
-                                <g key={tick} transform={`translate(0,${yScale(tick)})`}>
-                                    <line x2={-6} stroke="var(--dl2-text-main)" />
-                                    <text x={-10} dy=".32em" textAnchor="end" fontSize="10" fill="var(--dl2-text-main)">{tick}</text>
-                                </g>
-                            ))}
-                            {yAxisLabel && (
-                                <text
-                                    transform="rotate(-90)"
-                                    x={-innerHeight / 2}
-                                    y={-35}
-                                    textAnchor="middle"
-                                    fontSize="12"
-                                    fontWeight="bold"
-                                    fill="var(--dl2-text-main)"
-                                >
-                                    {yAxisLabel}
-                                </text>
-                            )}
-                        </g>
+                    {/* Regression trendline */}
+                    {trendline && (
+                        <line
+                            className="dl2-trendline"
+                            x1={xScale(trendline.x1)}
+                            y1={yScale(trendline.y1)}
+                            x2={xScale(trendline.x2)}
+                            y2={yScale(trendline.y2)}
+                            stroke={TRENDLINE_COLOR}
+                            strokeWidth={chartTheme.lineWidth}
+                            strokeDasharray="5,5"
+                            opacity={0.7}
+                            pointerEvents="none"
+                        />
+                    )}
 
-                        {/* Regression Trendline */}
-                        {trendlinePoints && (
-                            <line
-                                x1={xScale(trendlinePoints.x1)}
-                                y1={yScale(trendlinePoints.y1)}
-                                x2={xScale(trendlinePoints.x2)}
-                                y2={yScale(trendlinePoints.y2)}
-                                stroke="red"
-                                strokeWidth={2}
-                                strokeDasharray="5,5"
-                                opacity={0.7}
-                            />
-                        )}
-
-                        {/* Individual Data Points */}
-                        {processedData.data.map((d, i) => (
+                    {/* One point per row */}
+                    <g className="dl2-series-layer">
+                        {visiblePoints.map((point) => (
                             <circle
-                                key={i}
-                                cx={xScale(d.x)}
-                                cy={yScale(d.y)}
-                                r={hoveredData === d ? pointSize + 3 : pointSize}
-                                fill={colorScale(d.category)}
-                                stroke="var(--dl2-bg-visual)"
-                                strokeWidth={1}
+                                key={point.index}
+                                className="dl2-scatter-point"
+                                cx={xScale(point.x)}
+                                cy={yScale(point.y)}
+                                r={hover?.index === point.index ? radius + HOVER_GROWTH : radius}
+                                fill={colorScale(point.category)}
+                                stroke={chartTheme.surfaceColor}
+                                strokeWidth={POINT_RING_WIDTH}
                                 opacity={0.8}
-                                onMouseEnter={() => setHoveredData(d)}
-                                onMouseLeave={() => setHoveredData(null)}
-                                style={{ transition: 'r 0.2s', cursor: 'pointer' }}
-                            >
-                                <title>{`X: ${d.x}\nY: ${d.y}\nCategory: ${d.category}`}</title>
-                            </circle>
+                                style={{ transition: "r 0.2s", cursor: "pointer" }}
+                                onMouseEnter={(event) => setHover({ index: point.index, x: event.clientX, y: event.clientY })}
+                                onMouseMove={(event) => setHover({ index: point.index, x: event.clientX, y: event.clientY })}
+                                onMouseLeave={() => setHover(null)}
+                            />
                         ))}
-
-                        {/* Overlay layer for additional visual elements (markers, trends, etc.) */}
-                        <ReportVisualElementsLayer
-                            elements={otherElements}
-                            innerWidth={innerWidth}
-                            innerHeight={innerHeight}
-                            xScale={xScale as any}
-                            yScale={yScale as any}
-                            xDomain={xScale.domain() as [number, number]}
-                            defaultValueAxis="y"
-                        />
                     </g>
-                </svg>
 
-                {/* Interactive Tooltip */}
-                {hoveredData && (() => {
-                     const rect = containerRef.current?.getBoundingClientRect();
-                     if (!rect) return null;
-                     const left = rect.left + resolvedMargin.left + (xScale(hoveredData.x) || 0);
-                     const top = rect.top + resolvedMargin.top + (yScale(hoveredData.y) || 0);
-                     
-                     return (
-                        <FloatingTooltip
-                            left={left}
-                            top={top}
-                            content={
-                                <>
-                                    <div><strong>{hoveredData.category}</strong></div>
-                                    <div>X: {hoveredData.x}</div>
-                                    <div>Y: {hoveredData.y}</div>
-                                </>
-                            }
-                        />
-                     );
-                })()}
+                    {/* Additional visual elements (trend, reference lines, markers, labels) in x-axis units */}
+                    <ReportVisualElementsLayer
+                        elements={otherElements}
+                        innerWidth={innerWidth}
+                        innerHeight={innerHeight}
+                        xScale={xScale as any}
+                        yScale={yScale as any}
+                        xDomain={xDomain}
+                        defaultValueAxis="y"
+                    />
+                </g>
+            </svg>
 
-                {/* Statistical Correlation Information Overlay */}
-                {showCorrelation && (
-                    <div style={{
-                        position: 'absolute',
-                        top: resolvedMargin.top + 10,
-                        right: resolvedMargin.right + 10,
-                        backgroundColor: 'var(--dl2-bg-report)',
-                        color: 'var(--dl2-text-main)',
-                        padding: '5px',
-                        border: '1px solid var(--dl2-border-main)',
-                        borderRadius: '4px',
-                        fontSize: '11px',
-                        opacity: 0.9
-                    }}>
-                        <div><strong>Correlation</strong></div>
-                        <div>r: {stats.r.toFixed(3)}</div>
-                        <div>r²: {stats.rSquared.toFixed(3)}</div>
-                        <div>y = {stats.slope.toFixed(2)}x + {stats.intercept.toFixed(2)}</div>
-                    </div>
-                )}
-            </div>
-
-            {/* Legend for categories */}
-            {showLegend && processedData.categories.length > 0 && categoryColumn !== undefined && (
-                <VisualLegend 
-                    items={processedData.categories.map(cat => ({
-                        key: cat,
-                        label: cat,
-                        fill: colorScale(cat)
-                    }))}
-                    title={legendTitle}
-                />
-            )}
-            
-            {description && (
-                <div style={{ padding: '10px', fontSize: '0.9em', color: 'var(--dl2-text-secondary)' }}>
-                    {description}
+            {/* Correlation statistics, over the top-right corner of the plot */}
+            {showCorrelation && (
+                <div
+                    className="dl2-scatter-correlation"
+                    style={{
+                        position: "absolute",
+                        top: plotMargin.top + 10,
+                        right: plotMargin.right + 10,
+                        backgroundColor: chartTheme.surfaceColor,
+                        color: "var(--dl2-text-main)",
+                        padding: "5px",
+                        border: "1px solid var(--dl2-border-main)",
+                        borderRadius: "var(--dl2-default-border-radius, 6px)",
+                        fontSize: chartTheme.tickFontSize,
+                        fontVariantNumeric: "tabular-nums",
+                        opacity: 0.9,
+                        pointerEvents: "none"
+                    }}
+                >
+                    <div><strong>Correlation</strong></div>
+                    <div>r: {stats.r.toFixed(3)}</div>
+                    <div>r²: {stats.rSquared.toFixed(3)}</div>
+                    {stats.regression && (
+                        <div>
+                            y = {stats.regression.slope.toFixed(2)}x {stats.regression.intercept < 0 ? "-" : "+"} {Math.abs(stats.regression.intercept).toFixed(2)}
+                        </div>
+                    )}
                 </div>
             )}
-            {exportMenu}
-        </div>
+
+            {hover && hoveredPoint && (
+                <ChartTooltip
+                    x={hover.x}
+                    y={hover.y}
+                    title={hasCategory ? hoveredPoint.category : undefined}
+                    rows={[
+                        { color: colorScale(hoveredPoint.category), label: xName, value: formatNumber(hoveredPoint.x) },
+                        { color: colorScale(hoveredPoint.category), label: yName, value: formatNumber(hoveredPoint.y) }
+                    ]}
+                />
+            )}
+        </ChartFrame>
     );
 };
-

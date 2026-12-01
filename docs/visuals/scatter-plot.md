@@ -1,8 +1,8 @@
 # Scatter Plot (`type: "scatter"`)
 
-The scatter plot draws one point per row of the dataset, plotting one numeric column against another. You can color points by a third column, overlay a linear regression trendline, and display correlation statistics (r, r², and the regression equation). Points show a tooltip on hover and grow slightly when hovered.
+The scatter plot draws one point per row of the dataset, plotting one numeric column against another. You can color points by a third column, overlay a linear regression trendline, and display correlation statistics (r, r², and the regression equation). Each point has a thin ring in the card color, so overlapping points can be told apart. Points grow slightly when hovered and show a tooltip that lists the X and Y values under their column names (headed by the category when `categoryColumn` is set).
 
-Rows where either the X or Y value is not numeric are silently dropped. Both axes are linear numeric scales, and a 5% padding is added around the data extent (or around any `minX`/`maxX`/`minY`/`maxY` you supply) for visual breathing room.
+Rows where either the X or Y value is missing or not numeric are skipped. Both axes are linear numeric scales. Without explicit bounds, each axis covers the data and its ends are rounded outward to a clean tick; any `minX`/`maxX`/`minY`/`maxY` you supply is used exactly as given, with no padding added.
 
 ## Minimal example
 
@@ -58,22 +58,22 @@ A complete `report-data` document with one scatter plot:
 | `xColumn` | `string \| number` | `0` | Column (name or index) for X values. Must be numeric. |
 | `yColumn` | `string \| number` | `1` | Column (name or index) for Y values. Must be numeric. |
 | `categoryColumn` | `string \| number` | — | Optional column used to color points by category. Date values are printed as dates. |
-| `title` | `string` | — | Title centered above the chart. |
+| `title` | `string` | — | Title above the chart, left-aligned. |
 | `description` | `string` | — | Description text below the title. |
 | `width` | `number` | `600` | Initial chart width in pixels. The chart then resizes responsively to its container. |
 | `height` | `number` | `400` | Chart height in pixels. |
-| `minX` | `number` | data min | Lower bound of the X domain (5% padding is still added). |
-| `maxX` | `number` | data max | Upper bound of the X domain. |
-| `minY` | `number` | data min | Lower bound of the Y domain. |
-| `maxY` | `number` | data max | Upper bound of the Y domain. |
-| `xAxisLabel` | `string` | — | Bold label under the X axis. |
-| `yAxisLabel` | `string` | — | Bold label beside the Y axis (rotated). |
+| `minX` | `number` | automatic | Lower bound of the X domain, used exactly as given. Without it: the smallest X value, rounded down to a clean tick. |
+| `maxX` | `number` | automatic | Upper bound of the X domain, used exactly as given. Without it: the largest X value, rounded up to a clean tick. |
+| `minY` | `number` | automatic | Lower bound of the Y domain (same rules as `minX`). |
+| `maxY` | `number` | automatic | Upper bound of the Y domain (same rules as `maxX`). |
+| `xAxisLabel` | `string` | — | Axis title under the X axis. |
+| `yAxisLabel` | `string` | — | Axis title beside the Y axis (rotated). |
 | `chartMargin` | `object` | `{ "top": 20, "right": 20, "bottom": 50, "left": 50 }` | Partial override of the inner chart margins, e.g. `{ "left": 70 }`. |
-| `colors` | `string \| string[]` | Tableau10 | Category palette: a single color, an array of colors, or a D3 scheme/interpolator name (e.g. `"Category10"`, `"Viridis"`). |
-| `showLegend` | `boolean` | `true` | Show the category legend. The legend only appears when `categoryColumn` is set and at least one category exists. |
-| `legendTitle` | `string` | — | Optional title above the legend. |
-| `pointSize` | `number` | `5` | Radius of each point in pixels (grows by 3px on hover). |
-| `showTrendline` | `boolean` | `false` | Draw a linear regression trendline (red, dashed) across the full X domain. |
+| `colors` | `string \| string[]` | theme series colors | Category palette: a single color, an array of colors, or a D3 scheme/interpolator name (e.g. `"Category10"`, `"Viridis"`). Unset, the categories take the theme's eight series colors in order, repeating after the eighth (see [Theming](../theming.md)); `"Tableau10"` gives the palette that was the default before 0.6.0. |
+| `showLegend` | `boolean` | `true` | Show the category legend: a wrapping row of color keys under the plot. The legend only appears when `categoryColumn` is set and at least one category exists. |
+| `legendTitle` | `string` | — | Heading shown before the legend keys. Unset, the legend has no heading. |
+| `pointSize` | `number` | `5` | Radius of each point in pixels (grows by 3px on hover). The point's 2px ring in the card color is drawn half over its edge, so the visible dot is about 1px smaller than this. |
+| `showTrendline` | `boolean` | `false` | Draw a linear regression trendline (dashed, in the theme's error color — red) across the X domain, cut off where it leaves the plot. |
 | `showCorrelation` | `boolean` | `false` | Show a stats box (top-right) with Pearson r, r², and the regression equation `y = mx + b`. |
 | `otherElements` | `object[]` | — | Annotation layer (trend, reference lines, markers, labels). See [Visual Elements](../visual-elements.md). |
 | `filter` | `object` | — | Per-visual filter over the dataset. See [Filtering & Aggregation](../filtering-and-aggregation.md). |
@@ -182,14 +182,15 @@ Pin the domains with `minX`/`maxX`/`minY`/`maxY` so multiple charts are comparab
 
 ## Tips & gotchas
 
-- Rows with a non-numeric X or Y value are dropped before plotting; they also do not affect the axis domains or the regression.
+- Rows with a missing (`null`, blank) or non-numeric X or Y value are skipped before plotting; they also do not affect the axis domains or the regression.
+- A misspelled `xColumn` or `yColumn` is reported once in the console and the chart shows "No data available."; another column is never used in its place. A misspelled `categoryColumn` is reported too, and the points are drawn without categories.
 - The trendline and correlation stats are always computed over **all** plotted points, ignoring `categoryColumn`. To fit per category, use separate filtered scatter plots.
-- The trendline styling is fixed (red, dashed, 2px). For a styled or polynomial fit line, use a `trend` element in `otherElements` instead — on the scatter plot its coefficients are in real X-axis units.
-- The trendline only renders when there are at least 2 points. If all X values are identical (or all Y values), r is reported as 0.
+- The trendline styling is fixed (dashed, 2px, in the theme's error red `--dl2-error`, so it follows light and dark mode). For a styled or polynomial fit line, use a `trend` element in `otherElements` instead — on the scatter plot its coefficients are in real X-axis units.
+- The trendline and the regression equation need at least two distinct X values; with fewer (one point, or every point at the same X) neither is shown. If all X values are identical (or all Y values), r is reported as 0.
 - `showLegend: true` has no effect unless `categoryColumn` is set.
 - When `categoryColumn` is omitted, every point gets the first palette color (internally the category is `"Default"`).
-- Axis domains get 5% padding beyond the data (or your explicit min/max), so points never sit exactly on the chart edge. Values outside explicit `minX`/`maxX`/`minY`/`maxY` are not clipped out of the data — they draw outside the plot area.
-- Date values in `categoryColumn` are formatted as date strings; dates in `xColumn`/`yColumn` are coerced with `Number(...)` and will usually be dropped as NaN unless already numeric — use numeric columns for both axes.
+- Automatic axis ends are rounded outward to a clean tick; the axes do not have to start at 0. Explicit `minX`/`maxX`/`minY`/`maxY` are used exactly. Points outside explicit bounds are hidden, but they still count toward the trendline and the correlation statistics.
+- Date values in `categoryColumn` are printed as `YYYY-MM-DD` (UTC). Dates in `xColumn`/`yColumn` are plotted by their timestamp in milliseconds and the axis shows those raw numbers — use numeric columns for both axes.
 
 ## Related
 

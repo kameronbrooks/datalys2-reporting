@@ -27,7 +27,7 @@ Right-clicking that chart and choosing Export PNG downloads `score-trend.png`.
 
 ## What lands in the image
 
-The chart's **`<svg>` element** — plot area, axes, marks, and any in-chart legend (the heatmap's color scale). The HTML that surrounds it is *not* included: the chart title, description, and the standard collapsible legend below the chart. Add a title in your document if the image needs one.
+The chart's **`<svg>` element** — plot area, axes, marks, and any in-chart legend (the heatmap's color scale). The HTML that surrounds it is *not* included: the chart title, description, and the standard legend (the row of color keys) below the chart. Add a title in your document if the image needs one.
 
 Both formats resolve the theme:
 

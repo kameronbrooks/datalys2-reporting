@@ -2,7 +2,13 @@
  * Utility functions for date manipulation
  */
 /**
- * Creates a Date object from an ISO string
+ * Creates a Date object from an ISO string.
+ *
+ * Date-time strings without a zone designator are read as UTC (the Date
+ * constructor would read them as local time, shifting them by the viewer's
+ * UTC offset — the library prints and buckets dates in UTC). Date-only
+ * strings already parse as UTC, and strings carrying `Z` or an offset keep
+ * their meaning.
  * @param isoString The ISO date string
  * @returns A Date object
  */
@@ -41,7 +47,9 @@ export declare function isDate(value: any): value is Date;
  * ss - 2-digit second (00-59)
  * @param date The Date object to format
  * @param format The format string
- * @param useUTC If true, formats in UTC time; otherwise uses local time (default: false)
+ * @param useUTC If true (default), formats in UTC time — dataset dates are
+ * parsed as UTC, so local time would shift them by the viewer's offset.
+ * Pass false to format in local time.
  * @returns The formatted date string
  */
 export declare function formatDate(date: Date, format: string, useUTC?: boolean): string;
@@ -49,7 +57,7 @@ export declare function formatDate(date: Date, format: string, useUTC?: boolean)
  * A wrapper to print a date as a datetime string in the specified format.
  * @param date
  * @param format
- * @param useUTC If true, formats in UTC time; otherwise uses local time (default: false)
+ * @param useUTC If true (default), formats in UTC time; pass false for local time
  * @returns
  */
 export declare function printDatetime(date: Date, format?: string, useUTC?: boolean): string;
@@ -57,7 +65,7 @@ export declare function printDatetime(date: Date, format?: string, useUTC?: bool
  * A wrapper to print a date as a short date string in the specified format.
  * @param date
  * @param format
- * @param useUTC If true, formats in UTC time; otherwise uses local time (default: false)
+ * @param useUTC If true (default), formats in UTC time; pass false for local time
  * @returns
  */
 export declare function printDate(date: Date, format?: string, useUTC?: boolean): string;

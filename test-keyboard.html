@@ -1,0 +1,901 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Datalys2 Reports - Keyboard and dialogs</title>
+    <meta name="description" content="Everything a reader can do without a pointer: tabs, sortable headers, menus, dialogs, calendar days">
+    <meta name="author" content="Datalys2">
+    <link rel="stylesheet" href="http://localhost:8080/dl2-style.css">
+</head>
+<body>
+    <script id="report-data" type="application/json">
+{
+    "pages": [
+        {
+            "title": "Tables and dialogs",
+            "description": "Tab to a column header and press Enter to sort; Shift+F10 opens its menu. Enter on a row opens its details; Escape closes them.",
+            "rows": [
+                {
+                    "type": "layout",
+                    "direction": "row",
+                    "title": "Dialogs",
+                    "children": [
+                        {
+                            "elementType": "modal",
+                            "id": "orders-modal",
+                            "buttonLabel": "Open orders dialog"
+                        },
+                        {
+                            "type": "card",
+                            "title": "How to test",
+                            "text": "Everything on this page can be reached with Tab and used without a pointer. A dialog keeps Tab inside it and gives focus back when it closes.",
+                            "flex": 1
+                        }
+                    ]
+                },
+                {
+                    "type": "layout",
+                    "direction": "row",
+                    "children": [
+                        {
+                            "type": "table",
+                            "id": "orders-table",
+                            "datasetId": "orders",
+                            "title": "Orders (row details built in)",
+                            "rowModal": true,
+                            "rowModalTitle": "Order details",
+                            "pageSize": 5,
+                            "flex": 2
+                        },
+                        {
+                            "type": "kpi",
+                            "id": "units-kpi",
+                            "datasetId": "orders",
+                            "valueColumn": "Units",
+                            "rowIndex": 0,
+                            "title": "Units (details icon)",
+                            "modalId": "orders-modal",
+                            "flex": 1
+                        }
+                    ]
+                },
+                {
+                    "type": "layout",
+                    "direction": "row",
+                    "children": [
+                        {
+                            "type": "table",
+                            "id": "grouped-table",
+                            "datasetId": "orders",
+                            "title": "Orders by region (grouped)",
+                            "groupBy": "Region",
+                            "groupsCollapsed": true
+                        }
+                    ]
+                },
+                {
+                    "type": "layout",
+                    "direction": "row",
+                    "children": [
+                        {
+                            "type": "table",
+                            "id": "wide-table",
+                            "datasetId": "wide",
+                            "title": "Forty columns (long Columns menu)"
+                        }
+                    ]
+                },
+                {
+                    "type": "layout",
+                    "direction": "row",
+                    "children": [
+                        {
+                            "type": "table",
+                            "id": "long-table",
+                            "datasetId": "long",
+                            "title": "Sixty rows (the page scrolls)",
+                            "pageSize": 60,
+                            "sortable": false
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "title": "Tabs, calendar, checklist",
+            "rows": [
+                {
+                    "type": "layout",
+                    "direction": "row",
+                    "children": [
+                        {
+                            "type": "tabs",
+                            "id": "inner-tabs",
+                            "title": "Tabs visual",
+                            "tabs": [
+                                {
+                                    "title": "Chart",
+                                    "children": [
+                                        {
+                                            "type": "clusteredBar",
+                                            "datasetId": "orders",
+                                            "xColumn": "Order",
+                                            "yColumns": [
+                                                "Units"
+                                            ],
+                                            "title": "Units per order"
+                                        }
+                                    ]
+                                },
+                                {
+                                    "title": "Table",
+                                    "children": [
+                                        {
+                                            "type": "table",
+                                            "datasetId": "orders",
+                                            "title": "Orders"
+                                        }
+                                    ]
+                                },
+                                {
+                                    "title": "Note",
+                                    "children": [
+                                        {
+                                            "type": "card",
+                                            "title": "Third tab",
+                                            "text": "Arrow keys move between tabs; Home and End jump to the first and last."
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "type": "layout",
+                    "direction": "row",
+                    "children": [
+                        {
+                            "type": "calendar",
+                            "id": "deadline-calendar",
+                            "datasetId": "deadlines",
+                            "title": "Deadlines",
+                            "dateColumn": "Due",
+                            "titleColumn": "Task",
+                            "categoryColumn": "Area",
+                            "defaultDate": "2026-08-01",
+                            "rowModal": true,
+                            "rowModalTitle": "Deadline"
+                        }
+                    ]
+                },
+                {
+                    "type": "layout",
+                    "direction": "row",
+                    "children": [
+                        {
+                            "type": "checklist",
+                            "id": "task-list",
+                            "datasetId": "tasks",
+                            "title": "Tasks",
+                            "statusColumn": "Done",
+                            "warningColumn": "Due",
+                            "rowModalId": "task-modal"
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "title": "Third page",
+            "rows": [
+                {
+                    "type": "layout",
+                    "direction": "row",
+                    "children": [
+                        {
+                            "type": "card",
+                            "title": "Third page",
+                            "text": "Here so the page tabs have somewhere to wrap around to."
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "modals": [
+        {
+            "id": "orders-modal",
+            "title": "Orders",
+            "description": "A dialog with its own table. Enter on a row opens a second dialog on top of this one.",
+            "rows": [
+                {
+                    "type": "layout",
+                    "direction": "row",
+                    "children": [
+                        {
+                            "type": "table",
+                            "id": "modal-table",
+                            "datasetId": "orders",
+                            "title": "Orders",
+                            "rowModal": true,
+                            "rowModalTitle": "Order (nested)",
+                            "pageSize": 4
+                        }
+                    ]
+                }
+            ]
+        },
+        {
+            "id": "task-modal",
+            "title": "Task",
+            "rows": [
+                {
+                    "type": "layout",
+                    "direction": "row",
+                    "children": [
+                        {
+                            "type": "card",
+                            "title": "Task details",
+                            "text": "Opened from a checklist row through rowModalId."
+                        }
+                    ]
+                }
+            ]
+        }
+    ],
+    "datasets": {
+        "orders": {
+            "id": "orders",
+            "format": "records",
+            "columns": [
+                "Order",
+                "Region",
+                "Customer",
+                "Units",
+                "Revenue"
+            ],
+            "dtypes": [
+                "str",
+                "str",
+                "str",
+                "int",
+                "int"
+            ],
+            "data": [
+                {
+                    "Order": "SO-1001",
+                    "Region": "North",
+                    "Customer": "Acme",
+                    "Units": 4,
+                    "Revenue": 1200
+                },
+                {
+                    "Order": "SO-1002",
+                    "Region": "South",
+                    "Customer": "Birch & Co",
+                    "Units": 11,
+                    "Revenue": 2137
+                },
+                {
+                    "Order": "SO-1003",
+                    "Region": "East",
+                    "Customer": "Cobalt",
+                    "Units": 18,
+                    "Revenue": 3074
+                },
+                {
+                    "Order": "SO-1004",
+                    "Region": "West",
+                    "Customer": "Dune",
+                    "Units": 25,
+                    "Revenue": 4011
+                },
+                {
+                    "Order": "SO-1005",
+                    "Region": "North",
+                    "Customer": "Ember",
+                    "Units": 9,
+                    "Revenue": 4948
+                },
+                {
+                    "Order": "SO-1006",
+                    "Region": "South",
+                    "Customer": "Fjord",
+                    "Units": 16,
+                    "Revenue": 1785
+                },
+                {
+                    "Order": "SO-1007",
+                    "Region": "East",
+                    "Customer": "Acme",
+                    "Units": 23,
+                    "Revenue": 2722
+                },
+                {
+                    "Order": "SO-1008",
+                    "Region": "West",
+                    "Customer": "Birch & Co",
+                    "Units": 7,
+                    "Revenue": 3659
+                },
+                {
+                    "Order": "SO-1009",
+                    "Region": "North",
+                    "Customer": "Cobalt",
+                    "Units": 14,
+                    "Revenue": 4596
+                },
+                {
+                    "Order": "SO-1010",
+                    "Region": "South",
+                    "Customer": "Dune",
+                    "Units": 21,
+                    "Revenue": 1433
+                },
+                {
+                    "Order": "SO-1011",
+                    "Region": "East",
+                    "Customer": "Ember",
+                    "Units": 5,
+                    "Revenue": 2370
+                },
+                {
+                    "Order": "SO-1012",
+                    "Region": "West",
+                    "Customer": "Fjord",
+                    "Units": 12,
+                    "Revenue": 3307
+                }
+            ]
+        },
+        "wide": {
+            "id": "wide",
+            "format": "records",
+            "columns": [
+                "Metric 01",
+                "Metric 02",
+                "Metric 03",
+                "Metric 04",
+                "Metric 05",
+                "Metric 06",
+                "Metric 07",
+                "Metric 08",
+                "Metric 09",
+                "Metric 10",
+                "Metric 11",
+                "Metric 12",
+                "Metric 13",
+                "Metric 14",
+                "Metric 15",
+                "Metric 16",
+                "Metric 17",
+                "Metric 18",
+                "Metric 19",
+                "Metric 20",
+                "Metric 21",
+                "Metric 22",
+                "Metric 23",
+                "Metric 24",
+                "Metric 25",
+                "Metric 26",
+                "Metric 27",
+                "Metric 28",
+                "Metric 29",
+                "Metric 30",
+                "Metric 31",
+                "Metric 32",
+                "Metric 33",
+                "Metric 34",
+                "Metric 35",
+                "Metric 36",
+                "Metric 37",
+                "Metric 38",
+                "Metric 39",
+                "Metric 40"
+            ],
+            "dtypes": [
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int",
+                "int"
+            ],
+            "data": [
+                {
+                    "Metric 01": 3,
+                    "Metric 02": 4,
+                    "Metric 03": 5,
+                    "Metric 04": 6,
+                    "Metric 05": 7,
+                    "Metric 06": 8,
+                    "Metric 07": 9,
+                    "Metric 08": 10,
+                    "Metric 09": 11,
+                    "Metric 10": 12,
+                    "Metric 11": 13,
+                    "Metric 12": 14,
+                    "Metric 13": 15,
+                    "Metric 14": 16,
+                    "Metric 15": 17,
+                    "Metric 16": 18,
+                    "Metric 17": 19,
+                    "Metric 18": 20,
+                    "Metric 19": 21,
+                    "Metric 20": 22,
+                    "Metric 21": 23,
+                    "Metric 22": 24,
+                    "Metric 23": 25,
+                    "Metric 24": 26,
+                    "Metric 25": 27,
+                    "Metric 26": 28,
+                    "Metric 27": 29,
+                    "Metric 28": 30,
+                    "Metric 29": 31,
+                    "Metric 30": 32,
+                    "Metric 31": 33,
+                    "Metric 32": 34,
+                    "Metric 33": 35,
+                    "Metric 34": 36,
+                    "Metric 35": 37,
+                    "Metric 36": 38,
+                    "Metric 37": 39,
+                    "Metric 38": 40,
+                    "Metric 39": 41,
+                    "Metric 40": 42
+                },
+                {
+                    "Metric 01": 6,
+                    "Metric 02": 8,
+                    "Metric 03": 10,
+                    "Metric 04": 12,
+                    "Metric 05": 14,
+                    "Metric 06": 16,
+                    "Metric 07": 18,
+                    "Metric 08": 20,
+                    "Metric 09": 22,
+                    "Metric 10": 24,
+                    "Metric 11": 26,
+                    "Metric 12": 28,
+                    "Metric 13": 30,
+                    "Metric 14": 32,
+                    "Metric 15": 34,
+                    "Metric 16": 36,
+                    "Metric 17": 38,
+                    "Metric 18": 40,
+                    "Metric 19": 42,
+                    "Metric 20": 44,
+                    "Metric 21": 46,
+                    "Metric 22": 48,
+                    "Metric 23": 50,
+                    "Metric 24": 52,
+                    "Metric 25": 54,
+                    "Metric 26": 56,
+                    "Metric 27": 58,
+                    "Metric 28": 60,
+                    "Metric 29": 62,
+                    "Metric 30": 64,
+                    "Metric 31": 66,
+                    "Metric 32": 68,
+                    "Metric 33": 70,
+                    "Metric 34": 72,
+                    "Metric 35": 74,
+                    "Metric 36": 76,
+                    "Metric 37": 78,
+                    "Metric 38": 80,
+                    "Metric 39": 82,
+                    "Metric 40": 84
+                },
+                {
+                    "Metric 01": 9,
+                    "Metric 02": 12,
+                    "Metric 03": 15,
+                    "Metric 04": 18,
+                    "Metric 05": 21,
+                    "Metric 06": 24,
+                    "Metric 07": 27,
+                    "Metric 08": 30,
+                    "Metric 09": 33,
+                    "Metric 10": 36,
+                    "Metric 11": 39,
+                    "Metric 12": 42,
+                    "Metric 13": 45,
+                    "Metric 14": 48,
+                    "Metric 15": 51,
+                    "Metric 16": 54,
+                    "Metric 17": 57,
+                    "Metric 18": 60,
+                    "Metric 19": 63,
+                    "Metric 20": 66,
+                    "Metric 21": 69,
+                    "Metric 22": 72,
+                    "Metric 23": 75,
+                    "Metric 24": 78,
+                    "Metric 25": 81,
+                    "Metric 26": 84,
+                    "Metric 27": 87,
+                    "Metric 28": 90,
+                    "Metric 29": 93,
+                    "Metric 30": 96,
+                    "Metric 31": 99,
+                    "Metric 32": 102,
+                    "Metric 33": 105,
+                    "Metric 34": 108,
+                    "Metric 35": 111,
+                    "Metric 36": 114,
+                    "Metric 37": 117,
+                    "Metric 38": 120,
+                    "Metric 39": 123,
+                    "Metric 40": 126
+                }
+            ]
+        },
+        "long": {
+            "id": "long",
+            "format": "records",
+            "columns": [
+                "Line",
+                "Note"
+            ],
+            "dtypes": [
+                "int",
+                "str"
+            ],
+            "data": [
+                {
+                    "Line": 1,
+                    "Note": "Row 1 of a long table"
+                },
+                {
+                    "Line": 2,
+                    "Note": "Row 2 of a long table"
+                },
+                {
+                    "Line": 3,
+                    "Note": "Row 3 of a long table"
+                },
+                {
+                    "Line": 4,
+                    "Note": "Row 4 of a long table"
+                },
+                {
+                    "Line": 5,
+                    "Note": "Row 5 of a long table"
+                },
+                {
+                    "Line": 6,
+                    "Note": "Row 6 of a long table"
+                },
+                {
+                    "Line": 7,
+                    "Note": "Row 7 of a long table"
+                },
+                {
+                    "Line": 8,
+                    "Note": "Row 8 of a long table"
+                },
+                {
+                    "Line": 9,
+                    "Note": "Row 9 of a long table"
+                },
+                {
+                    "Line": 10,
+                    "Note": "Row 10 of a long table"
+                },
+                {
+                    "Line": 11,
+                    "Note": "Row 11 of a long table"
+                },
+                {
+                    "Line": 12,
+                    "Note": "Row 12 of a long table"
+                },
+                {
+                    "Line": 13,
+                    "Note": "Row 13 of a long table"
+                },
+                {
+                    "Line": 14,
+                    "Note": "Row 14 of a long table"
+                },
+                {
+                    "Line": 15,
+                    "Note": "Row 15 of a long table"
+                },
+                {
+                    "Line": 16,
+                    "Note": "Row 16 of a long table"
+                },
+                {
+                    "Line": 17,
+                    "Note": "Row 17 of a long table"
+                },
+                {
+                    "Line": 18,
+                    "Note": "Row 18 of a long table"
+                },
+                {
+                    "Line": 19,
+                    "Note": "Row 19 of a long table"
+                },
+                {
+                    "Line": 20,
+                    "Note": "Row 20 of a long table"
+                },
+                {
+                    "Line": 21,
+                    "Note": "Row 21 of a long table"
+                },
+                {
+                    "Line": 22,
+                    "Note": "Row 22 of a long table"
+                },
+                {
+                    "Line": 23,
+                    "Note": "Row 23 of a long table"
+                },
+                {
+                    "Line": 24,
+                    "Note": "Row 24 of a long table"
+                },
+                {
+                    "Line": 25,
+                    "Note": "Row 25 of a long table"
+                },
+                {
+                    "Line": 26,
+                    "Note": "Row 26 of a long table"
+                },
+                {
+                    "Line": 27,
+                    "Note": "Row 27 of a long table"
+                },
+                {
+                    "Line": 28,
+                    "Note": "Row 28 of a long table"
+                },
+                {
+                    "Line": 29,
+                    "Note": "Row 29 of a long table"
+                },
+                {
+                    "Line": 30,
+                    "Note": "Row 30 of a long table"
+                },
+                {
+                    "Line": 31,
+                    "Note": "Row 31 of a long table"
+                },
+                {
+                    "Line": 32,
+                    "Note": "Row 32 of a long table"
+                },
+                {
+                    "Line": 33,
+                    "Note": "Row 33 of a long table"
+                },
+                {
+                    "Line": 34,
+                    "Note": "Row 34 of a long table"
+                },
+                {
+                    "Line": 35,
+                    "Note": "Row 35 of a long table"
+                },
+                {
+                    "Line": 36,
+                    "Note": "Row 36 of a long table"
+                },
+                {
+                    "Line": 37,
+                    "Note": "Row 37 of a long table"
+                },
+                {
+                    "Line": 38,
+                    "Note": "Row 38 of a long table"
+                },
+                {
+                    "Line": 39,
+                    "Note": "Row 39 of a long table"
+                },
+                {
+                    "Line": 40,
+                    "Note": "Row 40 of a long table"
+                },
+                {
+                    "Line": 41,
+                    "Note": "Row 41 of a long table"
+                },
+                {
+                    "Line": 42,
+                    "Note": "Row 42 of a long table"
+                },
+                {
+                    "Line": 43,
+                    "Note": "Row 43 of a long table"
+                },
+                {
+                    "Line": 44,
+                    "Note": "Row 44 of a long table"
+                },
+                {
+                    "Line": 45,
+                    "Note": "Row 45 of a long table"
+                },
+                {
+                    "Line": 46,
+                    "Note": "Row 46 of a long table"
+                },
+                {
+                    "Line": 47,
+                    "Note": "Row 47 of a long table"
+                },
+                {
+                    "Line": 48,
+                    "Note": "Row 48 of a long table"
+                },
+                {
+                    "Line": 49,
+                    "Note": "Row 49 of a long table"
+                },
+                {
+                    "Line": 50,
+                    "Note": "Row 50 of a long table"
+                },
+                {
+                    "Line": 51,
+                    "Note": "Row 51 of a long table"
+                },
+                {
+                    "Line": 52,
+                    "Note": "Row 52 of a long table"
+                },
+                {
+                    "Line": 53,
+                    "Note": "Row 53 of a long table"
+                },
+                {
+                    "Line": 54,
+                    "Note": "Row 54 of a long table"
+                },
+                {
+                    "Line": 55,
+                    "Note": "Row 55 of a long table"
+                },
+                {
+                    "Line": 56,
+                    "Note": "Row 56 of a long table"
+                },
+                {
+                    "Line": 57,
+                    "Note": "Row 57 of a long table"
+                },
+                {
+                    "Line": 58,
+                    "Note": "Row 58 of a long table"
+                },
+                {
+                    "Line": 59,
+                    "Note": "Row 59 of a long table"
+                },
+                {
+                    "Line": 60,
+                    "Note": "Row 60 of a long table"
+                }
+            ]
+        },
+        "deadlines": {
+            "id": "deadlines",
+            "format": "records",
+            "columns": [
+                "Task",
+                "Due",
+                "Area"
+            ],
+            "dtypes": [
+                "str",
+                "date",
+                "str"
+            ],
+            "data": [
+                {
+                    "Task": "Submit budget",
+                    "Due": "2026-08-03",
+                    "Area": "Finance"
+                },
+                {
+                    "Task": "Renew certificates",
+                    "Due": "2026-08-05",
+                    "Area": "Ops"
+                },
+                {
+                    "Task": "Quarterly report",
+                    "Due": "2026-08-14",
+                    "Area": "Finance"
+                },
+                {
+                    "Task": "Publish roadmap",
+                    "Due": "2026-08-21",
+                    "Area": "Product"
+                }
+            ]
+        },
+        "tasks": {
+            "id": "tasks",
+            "format": "records",
+            "columns": [
+                "Task",
+                "Owner",
+                "Due",
+                "Done"
+            ],
+            "dtypes": [
+                "str",
+                "str",
+                "date",
+                "bool"
+            ],
+            "data": [
+                {
+                    "Task": "Draft proposal",
+                    "Owner": "Ana",
+                    "Due": "2026-06-01",
+                    "Done": true
+                },
+                {
+                    "Task": "Review budget",
+                    "Owner": "Ben",
+                    "Due": "2026-07-15",
+                    "Done": false
+                },
+                {
+                    "Task": "Sign contract",
+                    "Owner": "Cy",
+                    "Due": "2027-03-01",
+                    "Done": false
+                }
+            ]
+        }
+    }
+}
+    </script>
+    <div id="root"></div>
+    <script src="http://localhost:8080/datalys2-reports.min.js"></script>
+</body>
+</html>

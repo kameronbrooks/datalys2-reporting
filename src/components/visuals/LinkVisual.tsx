@@ -32,15 +32,23 @@ export const LinkVisual: React.FC<LinkVisualProps> = ({
     const { navigateTo } = useContext(AppContext);
     const content = label || text || targetId || href || 'Link';
     const className = linkStyle === 'button' ? 'dl2-link-visual dl2-link-visual--button' : 'dl2-link-visual';
+    // Unset or 0 both mean "natural width" for a link.
+    const naturalWidth = flex == null || flex === 0;
     const style: React.CSSProperties = {
-        padding: padding ?? 0,
+        // The button style has its own padding in the stylesheet.
+        padding: padding ?? (linkStyle === 'button' ? undefined : 0),
         margin: margin ?? 0,
-        flex: flex ?? 0,
+        // Natural size by default, and never narrower: a `flex` of 0 has a
+        // zero basis, which wraps a multi-word link onto one word per line.
+        flex: naturalWidth ? '0 0 auto' : flex,
+        // A link with an `id` or a modal sits in a wrapper that sizes to the
+        // link's minimum width; without this the link would overflow it.
+        minWidth: naturalWidth ? 'max-content' : undefined,
         alignSelf: 'center'
     };
 
     if (!targetId && !href) {
-        return <span style={{ ...style, color: 'var(--dl2-error)' }}>Link visual needs a "targetId" or "href".</span>;
+        return <span className="dl2-render-error" style={style}>Link visual needs a "targetId" or "href".</span>;
     }
 
     if (href && !targetId) {

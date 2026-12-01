@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Datalys2 - Chart Edge Cases</title>
+    <link rel="stylesheet" href="http://localhost:8080/dl2-style.css">
+</head>
+<body>
+    <div id="root"></div>
+
+    <script id="report-data" type="application/json">
+    {
+        "pages": [
+            {
+                "title": "Bars, lines, areas",
+                "description": "Inputs that used to draw wrong or not at all: negative values, missing values, all zeros, repeated labels, long labels, large numbers, explicit bounds.",
+                "rows": [
+                    {
+                        "title": "Negative values grow from zero",
+                        "direction": "grid",
+                        "children": [
+                            { "type": "clusteredBar", "datasetId": "signed", "xColumn": "Month", "yColumns": ["Profit", "Cash"], "title": "Clustered, signed" },
+                            { "type": "stackedBar", "datasetId": "signed", "xColumn": "Month", "yColumns": ["Profit", "Cash"], "title": "Stacked, signed (diverging)" },
+                            { "type": "line", "datasetId": "signed", "xColumn": "Month", "yColumns": ["Profit", "Cash"], "title": "Line, signed" }
+                        ]
+                    },
+                    {
+                        "title": "Missing values are gaps, not zeros",
+                        "direction": "grid",
+                        "children": [
+                            { "type": "clusteredBar", "datasetId": "holes", "xColumn": "Month", "yColumns": ["A", "B"], "title": "Clustered with nulls and text" },
+                            { "type": "stackedBar", "datasetId": "holes", "xColumn": "Month", "yColumns": ["A", "B"], "title": "Stacked with nulls and text" },
+                            { "type": "area", "datasetId": "holes", "xColumn": "Month", "yColumns": ["A", "B"], "title": "Area with nulls and text" }
+                        ]
+                    },
+                    {
+                        "title": "All zeros, one row, all negative",
+                        "direction": "grid",
+                        "children": [
+                            { "type": "clusteredBar", "datasetId": "zeros", "xColumn": "Month", "yColumns": ["A"], "title": "All zeros (no half-height bars)" },
+                            { "type": "clusteredBar", "datasetId": "one", "xColumn": "Month", "yColumns": ["A"], "title": "One row" },
+                            { "type": "area", "datasetId": "allNegative", "xColumn": "Month", "yColumns": ["A"], "title": "All negative area" }
+                        ]
+                    },
+                    {
+                        "title": "Repeated labels, intraday times, long labels",
+                        "direction": "grid",
+                        "children": [
+                            { "type": "clusteredBar", "datasetId": "repeats", "xColumn": "Name", "yColumns": ["Value"], "title": "Repeated labels keep their own bars" },
+                            { "type": "line", "datasetId": "intraday", "xColumn": "At", "yColumns": ["Load"], "title": "Six readings on one day" },
+                            { "type": "clusteredBar", "datasetId": "longLabels", "xColumn": "Name", "yColumns": ["Value"], "title": "Long labels are shortened, not overlapped" }
+                        ]
+                    },
+                    {
+                        "title": "Large numbers and explicit bounds",
+                        "direction": "grid",
+                        "children": [
+                            { "type": "clusteredBar", "datasetId": "big", "xColumn": "Month", "yColumns": ["Revenue"], "title": "Millions (compact ticks, wider margin)", "yAxisLabel": "Revenue" },
+                            { "type": "stackedBar", "datasetId": "big", "xColumn": "Month", "yColumns": ["Revenue", "Cost"], "title": "minY above zero stays inside the plot", "minY": 2000000 },
+                            { "type": "line", "datasetId": "big", "xColumn": "Month", "yColumns": ["Revenue"], "title": "maxY below the data is clipped", "maxY": 5000000 }
+                        ]
+                    },
+                    {
+                        "title": "Config mistakes",
+                        "direction": "grid",
+                        "children": [
+                            { "type": "clusteredBar", "datasetId": "signed", "xColumn": "Month", "yColumns": ["Profit", "Proffit"], "title": "One misspelled column is skipped" },
+                            { "type": "line", "datasetId": "signed", "xColumn": "Month", "yColumns": ["Nope"], "title": "Only misspelled columns: no data" },
+                            { "type": "clusteredBar", "datasetId": "signed", "xColumn": "Month", "yColumns": ["Profit"], "title": "Threshold outside the data stays visible", "threshold": { "value": 150 }, "border": "2px dashed #f59e0b" }
+                        ]
+                    }
+                ]
+            },
+            {
+                "title": "Other charts",
+                "rows": [
+                    {
+                        "title": "Histogram",
+                        "direction": "grid",
+                        "children": [
+                            { "type": "histogram", "datasetId": "one", "column": "A", "title": "A single value" },
+                            { "type": "histogram", "datasetId": "holes", "column": "A", "title": "Nulls and text ignored" },
+                            { "type": "histogram", "datasetId": "intraday", "column": "At", "title": "A date column" }
+                        ]
+                    },
+                    {
+                        "title": "Scatter",
+                        "direction": "grid",
+                        "children": [
+                            { "type": "scatter", "datasetId": "one", "xColumn": "A", "yColumn": "A", "title": "One point (no trendline)", "showTrendline": true, "showCorrelation": true },
+                            { "type": "scatter", "datasetId": "points", "xColumn": "X", "yColumn": "Y", "title": "Explicit bounds are exact", "minX": 0, "maxX": 10, "minY": 0, "maxY": 10, "showTrendline": true, "showCorrelation": true, "description": "Shown once." },
+                            { "type": "scatter", "datasetId": "points", "xColumn": "X", "yColumn": "Y", "categoryColumn": "Group", "title": "Categories" }
+                        ]
+                    },
+                    {
+                        "title": "Pie",
+                        "direction": "grid",
+                        "children": [
+                            { "type": "pie", "datasetId": "zeros", "categoryColumn": "Month", "valueColumn": "A", "title": "All zeros: empty state" },
+                            { "type": "pie", "datasetId": "slivers", "categoryColumn": "Name", "valueColumn": "Value", "title": "Many small slices" },
+                            { "type": "pie", "datasetId": "slivers", "categoryColumn": "Name", "valueColumn": "Valeu", "title": "Misspelled value column" }
+                        ]
+                    },
+                    {
+                        "title": "Heatmap and box plot",
+                        "direction": "grid",
+                        "children": [
+                            { "type": "heatmap", "datasetId": "grid", "xColumn": "Day", "yColumn": "Team", "valueColumn": "Score", "title": "Missing cells are empty", "showCellLabels": true, "xAxisLabel": "Day of week", "yAxisLabel": "Team" },
+                            { "type": "boxplot", "datasetId": "samples", "dataColumn": "Value", "categoryColumn": "Group", "title": "Whisker at zero, negative outlier" },
+                            { "type": "boxplot", "datasetId": "samples", "dataColumn": "Value", "categoryColumn": "Group", "title": "Horizontal, long names", "direction": "horizontal" }
+                        ]
+                    },
+                    {
+                        "title": "Gauge and KPI",
+                        "direction": "grid",
+                        "children": [
+                            { "type": "gauge", "datasetId": "temp", "valueColumn": "Celsius", "minValue": -20, "maxValue": 40, "startAngle": -2.35619, "endAngle": 2.35619, "colors": ["#3b82f6", "#22c55e", "#ef4444"], "showLegend": true, "unit": "°C", "title": "270° sweep, palette in config order", "ranges": [{ "from": -20, "to": 5, "label": "Freezing" }, { "from": 5, "to": 25, "label": "Mild" }, { "from": 25, "to": 40, "label": "Hot" }] },
+                            { "type": "gauge", "datasetId": "missing", "valueColumn": "Value", "title": "Missing value: no data" },
+                            { "type": "kpi", "datasetId": "missing", "valueColumn": "Value", "title": "Missing value: no value", "border": "2px dashed #f59e0b" }
+                        ]
+                    }
+                ]
+            }
+        ],
+        "datasets": {
+            "signed": {
+                "format": "table",
+                "columns": ["Month", "Profit", "Cash"],
+                "data": [["Jan", 40, -15], ["Feb", -25, 30], ["Mar", 60, 20], ["Apr", -45, -30], ["May", 15, 55], ["Jun", 80, -5]]
+            },
+            "holes": {
+                "format": "table",
+                "columns": ["Month", "A", "B"],
+                "data": [["Jan", 12, 8], ["Feb", null, 14], ["Mar", 18, ""], ["Apr", "N/A", 9], ["May", 9, null], ["Jun", 15, 11]]
+            },
+            "zeros": {
+                "format": "table",
+                "columns": ["Month", "A"],
+                "data": [["Jan", 0], ["Feb", 0], ["Mar", 0]]
+            },
+            "one": {
+                "format": "table",
+                "columns": ["Month", "A"],
+                "data": [["Jan", 42]]
+            },
+            "allNegative": {
+                "format": "table",
+                "columns": ["Month", "A"],
+                "data": [["Jan", -12], ["Feb", -30], ["Mar", -18], ["Apr", -24]]
+            },
+            "repeats": {
+                "format": "table",
+                "columns": ["Name", "Value"],
+                "data": [["Alpha", 10], ["Alpha", 22], ["Beta", 15], ["Beta", 7], ["Alpha", 18]]
+            },
+            "intraday": {
+                "format": "table",
+                "columns": ["At", "Load"],
+                "dtypes": ["datetime", "float"],
+                "data": [["2026-03-01T00:00:00", 22], ["2026-03-01T04:00:00", 18], ["2026-03-01T08:00:00", 46], ["2026-03-01T12:00:00", 71], ["2026-03-01T16:00:00", 64], ["2026-03-01T20:00:00", 39]]
+            },
+            "longLabels": {
+                "format": "table",
+                "columns": ["Name", "Value"],
+                "data": [["Convertible all-terrain stroller", 31], ["Rear-facing infant car seat", 44], ["Three-in-one convertible crib", 27], ["Video monitor with night vision", 38], ["Ergonomic front and back carrier", 22], ["Folding travel high chair", 19], ["Organic cotton swaddle set", 35], ["Portable bottle warmer", 16]]
+            },
+            "big": {
+                "format": "table",
+                "columns": ["Month", "Revenue", "Cost"],
+                "data": [["Jan", 4200000, 2100000], ["Feb", 5850000, 2600000], ["Mar", 7300000, 3100000], ["Apr", 6100000, 2900000]]
+            },
+            "points": {
+                "format": "table",
+                "columns": ["X", "Y", "Group"],
+                "data": [[1, 2, "A"], [2, 2.5, "A"], [3, 4.5, "B"], [5, 5, "B"], [6, 7.5, "A"], [8, 8, "B"], [9, null, "A"], [null, 3, "B"]]
+            },
+            "slivers": {
+                "format": "table",
+                "columns": ["Name", "Value"],
+                "data": [["Strollers and travel systems", 420], ["Car seats", 310], ["Cribs", 90], ["Monitors", 14], ["Carriers", 12], ["High chairs", 10], ["Swaddles", 8], ["Bottle warmers", 6], ["Returns", -20], ["Unknown", 0]]
+            },
+            "grid": {
+                "format": "table",
+                "columns": ["Day", "Team", "Score"],
+                "data": [["Mon", "North", 12], ["Tue", "North", 85], ["Wed", "North", null], ["Thu", "North", 40], ["Mon", "South", 96], ["Tue", "South", ""], ["Wed", "South", 55], ["Thu", "South", 3], ["Mon", "East", 30], ["Tue", "East", 61], ["Wed", "East", 74]]
+            },
+            "samples": {
+                "format": "table",
+                "columns": ["Group", "Value"],
+                "data": [["Zero-based sample", -50], ["Zero-based sample", 0], ["Zero-based sample", 1], ["Zero-based sample", 2], ["Zero-based sample", 3], ["Zero-based sample", 4], ["A much longer group name", 10], ["A much longer group name", 12], ["A much longer group name", 15], ["A much longer group name", 19], ["A much longer group name", 40], ["B", 5], ["B", 6], ["B", "x"], ["B", 8], ["B", 9]]
+            },
+            "temp": {
+                "format": "table",
+                "columns": ["Celsius"],
+                "data": [[31]]
+            },
+            "missing": {
+                "format": "table",
+                "columns": ["Value"],
+                "data": [[null]]
+            }
+        }
+    }
+    </script>
+    <script src="http://localhost:8080/datalys2-reports.min.js"></script>
+</body>
+</html>

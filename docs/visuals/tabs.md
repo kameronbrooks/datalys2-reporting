@@ -6,6 +6,8 @@ Tabs does **not** require a `datasetId`. The children inside each tab are ordina
 
 Inactive tabs are **unmounted**, not hidden — when a tab becomes visible its contents mount fresh, so charts re-measure and render at the correct size every time.
 
+A tabs visual is a **group, not a card**. Unlike other visuals it has no background, shadow or padding of its own: the tab strip sits directly on the page and the visuals inside each tab are the cards. The strip is underline-style — the active tab is marked by a line in the theme's primary color. Set `border` and/or `shadow` to draw the group as a box; it then also gets the card corner radius and the card padding, so its contents do not touch the box edge. The box still has no fill of its own — the page background shows between the cards inside it.
+
 ## Minimal example
 
 ```json
@@ -66,10 +68,10 @@ Inactive tabs are **unmounted**, not hidden — when a tab becomes visible its c
 | `description` | `string` | — | Optional description text. |
 | `id` | `string` | — | Unique id. Enables active-tab persistence and makes the tab group a navigation anchor. |
 | `persistState` | `boolean` | `true` when `id` is set | Set `false` to opt this tab group out of remembering its active tab. Has no effect without an `id`. |
-| `padding` | `number` | `0` | Inner padding in pixels. |
-| `margin` | `number` | — | Outer margin in pixels. |
-| `border` | `boolean` | `false` | Standard 1px border around the whole tab group. |
-| `shadow` | `boolean` | `false` | Standard drop shadow. |
+| `padding` | `number` | `0`; the theme card padding (`16px`) when `border` or `shadow` is set | Inner padding in pixels. |
+| `margin` | `number` | `0` | Outer margin in pixels. |
+| `border` | `boolean` \| `string` | `false` | `true` draws the standard 1px border around the whole tab group; a string is used as the CSS `border` value. |
+| `shadow` | `boolean` \| `string` | `false` | Off by default — a tab group, unlike a card, has no shadow of its own. `true` draws the theme's raised shadow around the group; a string is used as the CSS `box-shadow` value. |
 | `flex` | `number` | `1` | Flex sizing within the parent row. |
 
 ### Tab objects
@@ -86,6 +88,7 @@ A tab with neither `children` nor `layout` triggers a validation warning and ren
 
 ## Navigation and persistence
 
+- **Keyboard:** the tab strip is one Tab stop, on the active tab. **←** / **→** show the previous or next tab, wrapping at the ends; **Home** / **End** show the first or last. The report's page tabs work the same way. See [../keyboard.md](../keyboard.md).
 - **Link navigation into tabs:** when a [link](link.md) (or `#hash` link) targets a visual id that lives inside one of the tabs, the tab group automatically activates the containing tab so the scroll can reach it — this works through nested tab groups too. See [../links-and-navigation.md](../links-and-navigation.md).
 - **Active-tab persistence:** give the tab group an `id` and the active tab is saved in the browser and restored on the next load, overriding `defaultTab`. Set `persistState: false` to opt out. See [../persistent-view-state.md](../persistent-view-state.md).
 
@@ -241,6 +244,7 @@ With an `id`, the selected tab survives page reloads. The report-wide "Reset vie
 - `"tabgroup"` is an exact alias of `"tabs"` — both keys render the same component.
 - The `children` form always lays its contents out as a **row**. For a column or grid inside a tab, use the `layout` form with an explicit `direction`.
 - Because inactive tabs are unmounted, any transient state inside a tab is discarded on switch unless the child persists it itself (e.g. a table with an `id` keeps its sort/hidden columns — see [../persistent-view-state.md](../persistent-view-state.md)).
+- Each tab's content has its own state. A table's search text, page, sort, or hidden columns in one tab never carry over to the visual in the same position on another tab, and are never saved under the other visual's `id`.
 - Table/tab ids inside tabs must still be **unique across the whole report**; the validator warns about duplicates.
 - A saved active tab (or `defaultTab`) that is out of range after you remove tabs is clamped to the last tab rather than erroring.
 - A tab without a `title` gets an automatic label like `Tab 1`, `Tab 2`.

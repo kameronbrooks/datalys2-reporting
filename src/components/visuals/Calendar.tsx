@@ -9,13 +9,15 @@ import {
     isSameUTCDay, dateKeyUTC, diffUTCDays, formatTimeUTC, formatHourLabel
 } from "../../lib/date-utility";
 import { findColumnIndex, toRecords, convertToDate } from "../../lib/dataset-utility";
-import { resolveColors, getColor } from "../../lib/color-utility";
+import { seriesColors, getColor } from "../../lib/color-utility";
 import { loadVisualState, saveVisualState, clearVisualState } from "../../lib/state-persistence";
 import { ContextMenu, ContextMenuItem } from "../ContextMenu";
-import { VisualContainer } from "./VisualContainer";
+import { Dialog } from "../Dialog";
+import { activateOnKey } from "../../lib/focus-utility";
+import { VisualContainer, DEFAULT_CARD_PADDING } from "./VisualContainer";
 import { datasetLoadState } from "./dataset-load-state";
 import { VisualLegend, VisualLegendItem } from "./VisualLegend";
-import { FloatingTooltip } from "./Tooltip";
+import { ChartTooltip, type ChartTooltipRow } from "./chart/ChartTooltip";
 
 export type CalendarView = 'month' | 'week' | 'day';
 
@@ -59,7 +61,7 @@ export interface CalendarProps extends ReportVisual {
     maxHeight?: number;
     /** Note shown when the dataset yields no valid events. Default "No events." */
     emptyLabel?: string;
-    /** Category palette: scheme name, single color, or color array. Default tableau10. */
+    /** Category palette: scheme name, single color, or color array. Default: the theme's series colors. */
     color?: ColorProperty;
     /** Show the category legend. Default: true when `categoryColumn` is set. */
     showLegend?: boolean;
@@ -161,7 +163,8 @@ const POINT_EVENT_MINUTES = 30;
 /** Translucent fill derived from the event color; legible on light and dark. */
 function tintColor(color: string): string {
     const c = d3.color(color);
-    if (!c) return color;
+    // A CSS variable (the theme's series colors) cannot be parsed here; the browser mixes it instead.
+    if (!c) return `color-mix(in srgb, ${color} 16%, transparent)`;
     c.opacity = 0.16;
     return c.formatRgb();
 }
@@ -364,6 +367,11 @@ export const Calendar: React.FC<CalendarProps> = ({
     const [hover, setHover] = useState<HoverState | null>(null);
     const scrollRef = useRef<HTMLDivElement>(null);
 
+    // Bumped by "Reset view" so the save effect can tell a reset apart from
+    // a user change.
+    const [resetCount, setResetCount] = useState(0);
+    const handledResetRef = useRef(0);
+
     // Save view state on change (skipping the initial render so untouched
     // calendars leave no storage entries behind).
     const didMountRef = useRef(false);
@@ -372,13 +380,20 @@ export const Calendar: React.FC<CalendarProps> = ({
             didMountRef.current = true;
             return;
         }
+        // A reset just cleared the saved state — don't write the defaults
+        // straight back. Nothing is saved until the user changes something.
+        if (handledResetRef.current !== resetCount) {
+            handledResetRef.current = resetCount;
+            return;
+        }
         if (!persistenceEnabled) return;
         saveVisualState(id!, { view } satisfies PersistedCalendarState);
-    }, [persistenceEnabled, id, view]);
+    }, [persistenceEnabled, id, view, resetCount]);
 
     /** Clears saved state and restores the config-defined defaults. */
     const resetViewState = () => {
         if (persistenceEnabled) clearVisualState(id!);
+        setResetCount(count => count + 1);
         setView(initialView);
         setAnchor(initialAnchor);
     };
@@ -411,8 +426,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     const categoryColName = dataset ? mappedColumnName(categoryColumn, dataset) : undefined;
 
     const palette = useMemo(() => {
-        const resolved = resolveColors(color);
-        return resolved.length > 0 ? resolved : (d3.schemeTableau10 as string[]);
+        return seriesColors(color);
     }, [color]);
 
     /** Normalizes dataset rows into sorted calendar events + category order. */
@@ -536,7 +550,14 @@ export const Calendar: React.FC<CalendarProps> = ({
         : weekDays(anchor);
 
     // Auto-scroll the time grid to the first event (or a sane morning hour).
+    // Besides view/date changes this runs once when the grid first has data
+    // to show — a remote dataset arrives after mount — but not again on
+    // later refreshes, which would yank the reader's scroll position.
     const anchorKey = dateKeyUTC(anchor);
+    const gridReady = !!dataset && !ctx.datasetStatus?.[datasetId];
+    const hadEventsRef = useRef(false);
+    if (events.length > 0) hadEventsRef.current = true;
+    const hadEvents = hadEventsRef.current;
     useEffect(() => {
         if (view === 'month') return;
         const el = scrollRef.current;
@@ -550,7 +571,7 @@ export const Calendar: React.FC<CalendarProps> = ({
         const target = earliest ?? Math.min(Math.max(visibleStartMin, 7 * 60), visibleEndMin - 60);
         el.scrollTop = Math.max(0, ((target - visibleStartMin) / 60) * hourHeight - 8);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [view, anchorKey]);
+    }, [view, anchorKey, gridReady, hadEvents]);
 
     const today = startOfUTCDay(new Date());
 
@@ -568,10 +589,14 @@ export const Calendar: React.FC<CalendarProps> = ({
         return `${startText} – ${endText}`;
     };
 
-    const eventHoverText = (event: CalendarEvent): string =>
-        `${event.title}\n${eventRangeText(event)}`
-        + (event.categoryKey ? `\n${event.categoryKey}` : '')
-        + (rowOpenEnabled ? '\nDouble-click to open details' : '');
+    /** Tooltip rows for an event: when it happens, then its category beside the category's color. */
+    const eventTooltipRows = (event: CalendarEvent): ChartTooltipRow[] => {
+        const rows: ChartTooltipRow[] = [{ label: 'When', value: eventRangeText(event) }];
+        if (event.categoryKey) {
+            rows.push({ color: event.color, label: categoryColName ?? 'Category', value: event.categoryKey });
+        }
+        return rows;
+    };
 
     const openEventMenu = (e: React.MouseEvent, event?: CalendarEvent) => {
         if (!contextMenu) return;
@@ -596,11 +621,36 @@ export const Calendar: React.FC<CalendarProps> = ({
         setMenu({ position: { x: e.clientX, y: e.clientY }, items });
     };
 
+    /**
+     * Pointer and keyboard behaviour of an event bar or block. An event that
+     * opens details is a Tab stop: Enter or Space opens it, and focusing it
+     * shows the same tooltip as hovering.
+     */
     const barMouseHandlers = (event: CalendarEvent) => ({
         onDoubleClick: rowOpenEnabled ? () => openRowDetails(event.row) : undefined,
         onContextMenu: (e: React.MouseEvent) => openEventMenu(e, event),
         onMouseMove: (e: React.MouseEvent) => setHover({ x: e.clientX, y: e.clientY, event }),
-        onMouseLeave: () => setHover(null)
+        onMouseLeave: () => setHover(null),
+        ...(rowOpenEnabled ? {
+            role: 'button',
+            tabIndex: 0,
+            'aria-label': `${event.title}, ${eventRangeText(event)}`,
+            onKeyDown: activateOnKey(() => openRowDetails(event.row)),
+            onFocus: (e: React.FocusEvent<HTMLElement>) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                setHover({ x: rect.left, y: rect.bottom, event });
+            },
+            onBlur: () => setHover(null)
+        } : {})
+    });
+
+    /** Makes a date label behave as a button that opens that day's view. */
+    const dayButtonProps = (day: Date) => ({
+        role: 'button',
+        tabIndex: 0,
+        'aria-label': `${WEEKDAY_NAMES[day.getUTCDay()]}, ${MONTH_NAMES[day.getUTCMonth()]} ${day.getUTCDate()}, ${day.getUTCFullYear()}: open day view`,
+        onClick: () => goToDay(day),
+        onKeyDown: activateOnKey(() => goToDay(day))
     });
 
     /**
@@ -615,7 +665,14 @@ export const Calendar: React.FC<CalendarProps> = ({
         for (const event of events) {
             if (event.allDay || event.multiDay) continue;
             const start = event.start.getTime();
-            const end = Math.max(event.end.getTime(), start + POINT_EVENT_MINUTES * 60000);
+            // Short events are padded to a readable block, but never past the
+            // end of their own day (that would draw a ghost block at 12 AM
+            // on the next day).
+            const startDayEnd = startOfUTCDay(event.start).getTime() + 86400000;
+            const end = Math.max(
+                event.end.getTime(),
+                Math.min(start + POINT_EVENT_MINUTES * 60000, startDayEnd)
+            );
             if (end <= dayStart || start >= dayEnd) continue;
             const rawStartMin = Math.max(0, (start - dayStart) / 60000);
             const rawEndMin = Math.min(1440, (end - dayStart) / 60000);
@@ -641,13 +698,13 @@ export const Calendar: React.FC<CalendarProps> = ({
 
     const loadState = datasetLoadState(ctx, datasetId);
     if (loadState || !dataset) {
-        return loadState ?? <div style={{ padding: 10, color: 'var(--dl2-error)' }}>Dataset '{datasetId}' not found.</div>;
+        return loadState ?? <div className="dl2-render-error" style={{ padding: DEFAULT_CARD_PADDING }}>Dataset '{datasetId}' not found.</div>;
     }
 
     if (!startColName) {
         return (
             <VisualContainer padding={padding} margin={margin} border={border} shadow={shadow} flex={flex} title={title} description={description}>
-                <div style={{ color: 'var(--dl2-error)' }}>
+                <div className="dl2-render-error">
                     Calendar needs a "dateColumn" (single date) or a "startColumn" (with optional "endColumn") mapped to a column of dataset '{datasetId}'.
                 </div>
             </VisualContainer>
@@ -679,8 +736,8 @@ export const Calendar: React.FC<CalendarProps> = ({
     const renderToolbar = () => (
         <div className="dl2-calendar-toolbar">
             <div className="dl2-calendar-toolbar-nav">
-                <button className="dl2-calendar-nav-btn" onClick={() => step(-1)} title="Previous">◀</button>
-                <button className="dl2-calendar-nav-btn" onClick={() => step(1)} title="Next">▶</button>
+                <button className="dl2-calendar-nav-btn" onClick={() => step(-1)} title="Previous" aria-label={`Previous ${view}`}>◀</button>
+                <button className="dl2-calendar-nav-btn" onClick={() => step(1)} title="Next" aria-label={`Next ${view}`}>▶</button>
                 <button className="dl2-calendar-today-btn" onClick={goToday}>Today</button>
             </div>
             <div className="dl2-calendar-range-label">{rangeLabel()}</div>
@@ -689,6 +746,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                     <button
                         key={v}
                         className={`dl2-calendar-view-btn${view === v ? ' dl2-calendar-view-btn--active' : ''}`}
+                        aria-pressed={view === v}
                         onClick={() => setView(v)}
                     >
                         {v.charAt(0).toUpperCase() + v.slice(1)}
@@ -740,7 +798,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                             <div key={idx} className={classes} style={{ minHeight: cellMinHeight }}>
                                 <div
                                     className={`dl2-calendar-day-number${isToday ? ' dl2-calendar-day-number--today' : ''}`}
-                                    onClick={() => goToDay(day)}
+                                    {...dayButtonProps(day)}
                                     title="Open day view"
                                 >
                                     {day.getUTCDate() === 1 ? `${MONTH_NAMES_SHORT[day.getUTCMonth()]} 1` : day.getUTCDate()}
@@ -851,7 +909,7 @@ export const Calendar: React.FC<CalendarProps> = ({
                                 <div
                                     key={i}
                                     className={`dl2-calendar-col-header${isToday ? ' dl2-calendar-col-header--today' : ''}`}
-                                    onClick={view === 'week' ? () => goToDay(day) : undefined}
+                                    {...(view === 'week' ? dayButtonProps(day) : {})}
                                     title={view === 'week' ? 'Open day view' : undefined}
                                     style={view === 'week' ? { cursor: 'pointer' } : undefined}
                                 >
@@ -1019,39 +1077,37 @@ export const Calendar: React.FC<CalendarProps> = ({
             )}
 
             {hover && (
-                <FloatingTooltip
-                    left={hover.x}
-                    top={hover.y}
-                    content={<div style={{ whiteSpace: 'pre-line' }}>{eventHoverText(hover.event)}</div>}
+                <ChartTooltip
+                    x={hover.x}
+                    y={hover.y}
+                    title={hover.event.title}
+                    rows={eventTooltipRows(hover.event)}
+                    footnote={rowOpenEnabled ? 'Double-click or press Enter to open details' : undefined}
                 />
             )}
 
             {/* Built-in event detail modal (used when no rowModalId is configured) */}
             {detailRow && (
-                <div className="dl2-modal-overlay" onClick={() => setDetailRow(null)}>
-                    <div className="dl2-modal-content dl2-row-detail-modal" onClick={(e) => e.stopPropagation()}>
-                        <div className="dl2-modal-header">
-                            <h2>{rowModalTitle || 'Details'}</h2>
-                            <button className="dl2-modal-close-btn" onClick={() => setDetailRow(null)}>&times;</button>
-                        </div>
-                        <div className="dl2-modal-body">
-                            <table className="dl2-table dl2-row-detail-table">
-                                <tbody>
-                                    {(rowModalColumns && rowModalColumns.length > 0 ? rowModalColumns : (dataset.columns || [])).map(col => (
-                                        <tr key={col}>
-                                            <th>{col}</th>
-                                            <td>
-                                                {detailRow[col] === null || detailRow[col] === undefined
-                                                    ? ''
-                                                    : (isDate(detailRow[col]) ? printDate(detailRow[col], undefined, true) : String(detailRow[col]))}
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-                </div>
+                <Dialog
+                    title={rowModalTitle || 'Details'}
+                    className="dl2-row-detail-modal"
+                    onClose={() => setDetailRow(null)}
+                >
+                    <table className="dl2-table dl2-row-detail-table">
+                        <tbody>
+                            {(rowModalColumns && rowModalColumns.length > 0 ? rowModalColumns : (dataset.columns || [])).map(col => (
+                                <tr key={col}>
+                                    <th scope="row">{col}</th>
+                                    <td>
+                                        {detailRow[col] === null || detailRow[col] === undefined
+                                            ? ''
+                                            : (isDate(detailRow[col]) ? printDate(detailRow[col], undefined, true) : String(detailRow[col]))}
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </Dialog>
             )}
         </VisualContainer>
     );

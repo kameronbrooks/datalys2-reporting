@@ -13,6 +13,7 @@ This folder is the full reference, one file per feature area. Every property, de
 | [Getting Started](getting-started.md) | The HTML skeleton, meta tags, the `report-data` script, a complete minimal report. |
 | [Datasets](datasets.md) | The four data formats, `dtypes` and date parsing, gzip compression, remote (URL) datasets, derived datasets. |
 | [Pages & Layouts](pages-and-layouts.md) | Pages, row/column/grid layouts, responsive grids, flex sizing, common element properties. |
+| [Theming](theming.md) | Restyling a report with `--dl2-*` CSS variables: colors, series palette, card radius/padding/shadow, light and dark mode. |
 
 ## Data shaping
 
@@ -56,6 +57,7 @@ This folder is the full reference, one file per feature area. Every property, de
 | Doc | What it covers |
 |-----|----------------|
 | [Modals](modals.md) | Global modals, hover-expand `modalId`, trigger buttons, table/checklist row detail modals. |
+| [Keyboard Access](keyboard.md) | The keys for tabs, sortable headers, menus, modals and the calendar; what screen readers are told; what the keyboard does not reach. |
 | [Links & Navigation](links-and-navigation.md) | Visual `id` anchors, hash links, deep links, cross-page and cross-tab navigation. |
 | [Persistent View State](persistent-view-state.md) | What user view changes persist in `localStorage`, report namespacing, per-visual and report-wide reset. |
 | [Printing & PDF](printing.md) | What changes when a report is printed: all pages and tabs expanded, unpaginated tables, forced light palette. |
@@ -72,6 +74,7 @@ The repo's root contains runnable test pages that double as working examples (se
 - [test-table-features.html](../test-table-features.html) — table UX, totals, formatting
 - [test-checklist.html](../test-checklist.html) — checklist features
 - [test-tabs.html](../test-tabs.html) — tab containers
+- [test-keyboard.html](../test-keyboard.html) — everything a reader can do without a pointer: tabs, sortable headers, menus, modals, calendar days
 - [test-calendar.html](../test-calendar.html) — calendar views, mappings, event modals
 - [test-remote-datasets.html](../test-remote-datasets.html) — remote JSON/CSV datasets, extract paths, errors, auto-refresh
 - [test-gauge-ranges.html](../test-gauge-ranges.html) — gauge ranges

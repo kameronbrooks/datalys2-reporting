@@ -12,7 +12,8 @@ export const Page: React.FC<PageProps> = ({
         page
     }) => {
 
-    const { title, description, lastUpdated, rows } = page;
+    // Tolerate a missing/malformed page entry rather than throwing.
+    const { title, description, lastUpdated, rows } = page || ({} as Partial<ReportPage>);
 
     return (
 
@@ -22,10 +23,10 @@ export const Page: React.FC<PageProps> = ({
                 {lastUpdated && <div className="dl2-last-updated"><em>Last Updated: {lastUpdated}</em></div>}
             </div>
             
-            {description && (<><p style={{margin: '10px 10px 10px 10px'}}>{description}</p></>)}
+            {description && <p className="dl2-page-description">{description}</p>}
             
             <hr />
-            {rows ? rows.map((row, rowIndex) => (
+            {Array.isArray(rows) ? rows.map((row, rowIndex) => (
                 <PageRow key={rowIndex} layout={row} />
             )) 
             : 

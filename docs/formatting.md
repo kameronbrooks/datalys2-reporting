@@ -86,13 +86,14 @@ Entries with an unknown `format` kind are ignored (the config validator warns ab
 | `number` | Locale number with thousands separators. Without `digits`, values are rounded to at most 4 decimals; with `digits`, exactly that many decimals are shown. | locale default | `1234.5` → `1,234.5`; with `digits: 2` → `1,234.50` |
 | `currency` | Symbol + locale number with fixed decimals. Negative values put the minus sign before the symbol. | `2` | `1234.5` → `$1,234.50`; `-90` → `-$90.00`; with `symbol: "€", digits: 0` → `€1,235` |
 | `percent` | Multiplies the raw value by 100 and appends `%` — store ratios (`0.423`), not percentages. No thousands separators. | `1` | `0.423` → `42.3%`; with `digits: 0` → `42%` |
-| `date` | The library's standard date rendering. Accepts Date-typed values or anything `new Date(...)` can parse (ISO strings, timestamps); unparseable values pass through as-is. | — | `"2026-06-01"` → the printed date |
+| `date` | The library's standard date rendering (`YYYY-MM-DD`, UTC). Accepts Date-typed values or anything `new Date(...)` can parse (ISO strings, timestamps); ISO date-time strings without a zone are read as UTC. Unparseable values pass through as-is. | — | `"2026-06-01"` → the printed date |
 | `hms` | Treats the value as **seconds** and renders a zero-padded `HH:MM:SS` duration. Negative values get a leading `-`; hours are not wrapped at 24. | — | `3725` → `01:02:05`; `90000` → `25:00:00`; `-61` → `-00:01:01` |
 
 Value handling for every format:
 
 - `null`, `undefined`, and empty string render as an **empty cell**.
 - Non-numeric values under the numeric formats (`number`, `currency`, `percent`, `hms`) fall back to their plain string form rather than erroring.
+- A Date value under a numeric format prints as a date, not as a large number.
 - Numeric strings (`"1234.5"`) are parsed and formatted like numbers.
 
 ### Where column formats apply
@@ -102,7 +103,10 @@ Value handling for every format:
 | Body cells | Always, matched by column name. |
 | Total row | Each total uses its column's format. |
 | Total column | Formatted only when **every** summed source column shares the exact same format spec (e.g. all currency, same digits). |
+| Group headers | The group value shown in each table group header uses the grouped column's format. |
 | Group aggregates | Matched by the aggregate's **`as` name** — name the aggregate after a formatted column (e.g. `"as": "amount"`) and the group-header value formats too. |
+| Alignment | A `number`, `currency` or `percent` format right-aligns the column (header included); a `date` format keeps it left-aligned. Columns without a format are aligned by their dtype or values — see [Column alignment](visuals/table.md#column-alignment). |
+| Search | The search box matches a cell on its raw value or on its formatted text. |
 | Row detail modals | The built-in row modal formats its values the same way. |
 | Checklists | Identical behavior, including the built-in row modal. |
 
@@ -133,7 +137,7 @@ Value handling for every format:
 | `target` | `'cell' \| 'row'` | `'cell'` | Style the matching cell(s), or the whole row. |
 | `columns` | `string[]` | the `when` condition's own column | Cell target only: which columns to style. **Required when `when` is a compound expression** (`and`/`or`/`not`) — a compound rule without `columns` styles nothing. |
 | `style` | `string` | — | Named preset: `success`, `warning`, `error`, `info`, or `muted`. Theme-aware — each preset has light and dark variants. |
-| `css` | `object` | — | Inline CSS overrides with **camelCase** keys (React style names, e.g. `fontWeight`, `backgroundColor`), applied **on top of** `style`. |
+| `css` | `object` | — | Inline CSS overrides with **camelCase** keys (React style names, e.g. `fontWeight`, `backgroundColor`), applied **on top of** `style`. On a cell-target rule, `textAlign` overrides the column's left/right alignment for the matching cells. |
 
 A rule must provide `style` (with a known preset name) and/or `css`; rules with neither are skipped.
 

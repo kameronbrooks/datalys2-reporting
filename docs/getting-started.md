@@ -83,12 +83,14 @@ Every report file has four required parts:
 
 | Part | Where | Description |
 |------|-------|-------------|
-| `<link rel="stylesheet" href=".../dl2-style.css">` | `<head>` | The library stylesheet (themes, layout, visual styling). |
+| `<link rel="stylesheet" href=".../dl2-style.css">` | `<head>` | The library stylesheet (light and dark themes, layout, visual styling). To restyle a report, override its `--dl2-*` variables in a `<style>` block placed after this link — see [Theming](theming.md). |
 | `<div id="root"></div>` | `<body>` | The mount point. The report renders inside this element. If it is missing, nothing renders at all. |
-| `<script id="report-data" type="application/json">` | `<body>` | The report configuration JSON. Must have the exact id `report-data`. If it is missing, an empty report (headbar only) renders. |
+| `<script id="report-data" type="application/json">` | `<body>` | The report configuration JSON. Must have the exact id `report-data`. If it is missing, the headbar renders with the message "This report has no pages." |
 | `<script src=".../datalys2-reports.min.js">` | End of `<body>` | The library bundle. It is self-contained (React and D3 are bundled). Place it after the `report-data` script and the `#root` div. |
 
-While the configuration is being parsed and datasets decompressed you will briefly see "Loading report data...".
+While the configuration is being parsed and datasets decompressed you will briefly see "Loading report data...". If the configuration cannot be read (for example invalid JSON), the page shows "This report could not be loaded: ..." with the reason, and the same error is logged to the console. A configuration with no pages shows "This report has no pages."
+
+A visual that fails while drawing shows a short "Could not render ..." message in its own place (naming the visual's type and `id`), with the details in the console; the rest of the report keeps working.
 
 ## Meta tags
 
@@ -284,12 +286,14 @@ Prefer leaving validation on while authoring — the warnings name the exact con
 
 ## Tips & gotchas
 
-- The data script's id must be exactly `report-data`. Any other id is ignored and the report renders empty.
+- The data script's id must be exactly `report-data`. Any other id is ignored and the report shows "This report has no pages."
 - Put the library `<script src>` after the `#root` div and the `report-data` script — the bundle mounts immediately on load.
-- The JSON inside `report-data` must be strictly valid JSON (no comments, no trailing commas). A parse error stops the report from loading — check the browser console.
+- The JSON inside `report-data` must be strictly valid JSON (no comments, no trailing commas). A parse error stops the report from loading: the page shows "This report could not be loaded: ..." with the parser's message, which is also in the browser console.
 - The dataset dictionary key is the id visuals reference; the inner `id` property may be omitted (it is auto-filled from the key). See [Datasets](datasets.md).
 - Card `title`/`text` templates (`{{ ... }}`) evaluate JavaScript expressions in the viewer's browser. Only embed configurations you trust. See [Templates & Expressions](templates-and-expressions.md).
 - `last-updated` is displayed verbatim in the headbar; the per-page `lastUpdated` property is separate and shown on each page.
+- The headbar is flat by default: the title sits on the page background in the normal text color, and the page tabs below it are underline-style. For a colored band behind the title, set `--dl2-headbar-bg` (a color or gradient) and `--dl2-headbar-text` — see [Theming](theming.md).
+- The report follows the reader's OS light/dark setting with no configuration, and native controls (checkboxes, scrollbars) follow it too.
 - With `gc-compressed-data` enabled, the raw config is no longer inspectable from the DOM after load (the script tags are emptied). Turn it off while debugging.
 - A "Reset view" button appears at the right of the headbar whenever the report has saved view customizations; it clears them and reloads. See [Persistent View State](persistent-view-state.md).
 
@@ -297,6 +301,7 @@ Prefer leaving validation on while authoring — the warnings name the exact con
 
 - [Datasets](datasets.md) — formats, dtypes, compression, derived datasets
 - [Pages & Layouts](pages-and-layouts.md) — pages, rows, grids, nesting, common element properties
+- [Theming](theming.md) — colors, series palette, card and spacing variables, light/dark mode
 - [Visual Elements](visual-elements.md) — the visual catalog (details under `visuals/`, e.g. [visuals/table.md](visuals/table.md), [visuals/card.md](visuals/card.md))
 - [Filtering & Aggregation](filtering-and-aggregation.md) — the filter grammar and aggregate specs
 - [Modals](modals.md), [Links & Navigation](links-and-navigation.md), [Persistent View State](persistent-view-state.md), [Validation](validation.md)
